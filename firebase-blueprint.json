@@ -1,0 +1,479 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile and marketplace role preference.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["buyer", "renter", "developer", "broker"] },
+        "savedListingIds": { "type": "array", "description": "Up to 50 saved listing IDs" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "Developer": {
+      "title": "Developer",
+      "description": "Apartment building construction company brand profile.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "brandName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "tagline": { "type": "string", "maxLength": 240 },
+        "hqCity": { "type": "string", "maxLength": 100 },
+        "foundedYear": { "type": "integer" },
+        "verifiedLicense": { "type": "string", "maxLength": 80 },
+        "totalSold": { "type": "integer" },
+        "totalRented": { "type": "integer" },
+        "rating": { "type": "number" },
+        "completedProjects": { "type": "integer" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["brandName", "hqCity", "ownerId", "isActive", "createdAt", "updatedAt"]
+    },
+    "Listing": {
+      "title": "Listing",
+      "description": "Apartment listing with 5-15 minute 360-degree panorama video reel, pinned facilities, valuation, and sales/rental history.",
+      "type": "object",
+      "properties": {
+        "developerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "developerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "buildingName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "unitNumber": { "type": "string", "maxLength": 32 },
+        "propertyCategory": { "type": "string", "enum": ["Residential", "Business"] },
+        "propertySubtype": { "type": "string", "enum": ["Apartment", "Flat", "House", "Office Suite", "Commercial Building", "Retail Hub"] },
+        "listingType": { "type": "string", "enum": ["buy", "rent", "both"] },
+        "status": { "type": "string", "enum": ["For Sale", "For Rent", "Under Contract", "Sold", "Leased"] },
+        "price": { "type": "number" },
+        "monthlyRent": { "type": "number" },
+        "zestimate": { "type": "number" },
+        "rentZestimate": { "type": "number" },
+        "hoaMonthly": { "type": "number" },
+        "beds": { "type": "integer" },
+        "baths": { "type": "number" },
+        "sqft": { "type": "integer" },
+        "floor": { "type": "integer" },
+        "yearBuilt": { "type": "integer" },
+        "city": { "type": "string", "maxLength": 80 },
+        "neighborhood": { "type": "string", "maxLength": 100 },
+        "streetAddress": { "type": "string", "maxLength": 200 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "heroImage": { "type": "string", "maxLength": 500 },
+        "panoramaImage": { "type": "string", "maxLength": 500 },
+        "reelDurationSeconds": { "type": "integer", "description": "Must be between 300 (5 mins) and 900 (15 mins)" },
+        "reelVideoUrl": { "type": "string", "maxLength": 500 },
+        "reelDescription": { "type": "string", "maxLength": 4000 },
+        "facilities": { "type": "array", "description": "Up to 15 pinned accommodation facilities" },
+        "soldCount": { "type": "integer" },
+        "rentedCount": { "type": "integer" },
+        "pastHistory": { "type": "array", "description": "Up to 12 historical sold/rent records" },
+        "likesCount": { "type": "integer" },
+        "commentsCount": { "type": "integer" },
+        "ratingAvg": { "type": "number" },
+        "ratingCount": { "type": "integer" },
+        "isPublished": { "type": "boolean" },
+        "spaceSpecs": { "type": "object", "description": "Detailed residential or commercial room/space counts" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "developerId",
+        "developerName",
+        "ownerId",
+        "title",
+        "buildingName",
+        "listingType",
+        "status",
+        "price",
+        "monthlyRent",
+        "beds",
+        "baths",
+        "sqft",
+        "city",
+        "streetAddress",
+        "lat",
+        "lng",
+        "heroImage",
+        "panoramaImage",
+        "reelDurationSeconds",
+        "reelDescription",
+        "facilities",
+        "soldCount",
+        "rentedCount",
+        "likesCount",
+        "commentsCount",
+        "ratingAvg",
+        "ratingCount",
+        "isPublished",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReelLike": {
+      "title": "ReelLike",
+      "description": "User like record on a property 360 reel.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "listingId", "createdAt"]
+    },
+    "ReelComment": {
+      "title": "ReelComment",
+      "description": "User comment on a property 360 reel.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "listingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "authorName", "listingId", "text", "createdAt"]
+    },
+    "ReelReview": {
+      "title": "ReelReview",
+      "description": "Star rating review for an apartment listing.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "listingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "stars": { "type": "integer" },
+        "reviewText": { "type": "string", "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "authorName", "listingId", "stars", "createdAt", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Financing and online money transfer transaction for apartment purchase or rent.",
+      "type": "object",
+      "properties": {
+        "buyerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingTitle": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "developerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "transactionType": { "type": "string", "enum": ["purchase", "rent"] },
+        "paymentPlatform": { "type": "string", "enum": ["Stripe", "Wire / ACH", "Wise", "PayPal", "Revolut", "Apple Pay", "USDC Escrow"] },
+        "paymentStage": { "type": "string", "enum": ["Earnest Deposit", "Down Payment", "Security Deposit + 1st Month", "Closing Settlement", "Monthly Rent"] },
+        "financingMode": { "type": "string", "enum": ["Cash", "Mortgage", "Developer Installment", "Monthly Lease"] },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 8 },
+        "referenceCode": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "status": { "type": "string", "enum": ["Initiated", "Escrow Locked", "Underwriting", "Cleared", "Completed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "buyerId",
+        "listingId",
+        "listingTitle",
+        "developerName",
+        "transactionType",
+        "paymentPlatform",
+        "paymentStage",
+        "financingMode",
+        "amount",
+        "currency",
+        "referenceCode",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LegalDocument": {
+      "title": "LegalDocument",
+      "description": "Legal documentation status and e-signature tracking record.",
+      "type": "object",
+      "properties": {
+        "buyerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingTitle": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "transactionId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "developerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "docType": { "type": "string", "enum": ["Purchase & Sale Agreement", "Residential Lease Agreement", "Title Deed & Encumbrance", "Escrow & Financing Disclosure", "Structural 10-Yr Warranty", "HOA & Bylaws Packet"] },
+        "status": { "type": "string", "enum": ["Draft", "Legal Review", "Awaiting Signature", "Signed & Notarized", "Recorded"] },
+        "signerName": { "type": "string", "maxLength": 100 },
+        "documentHash": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["buyerId", "listingId", "listingTitle", "developerName", "docType", "status", "documentHash", "createdAt", "updatedAt"]
+    },
+    "SiteVisit": {
+      "title": "SiteVisit",
+      "description": "Scheduled property site visit via construction company agent or freelance broker.",
+      "type": "object",
+      "properties": {
+        "buyerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingTitle": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "developerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "visitMode": { "type": "string", "enum": ["In-Person Tour", "Live 360 Guided Tour"] },
+        "representativeType": { "type": "string", "enum": ["Construction Company Agent", "Freelance Broker"] },
+        "representativeName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "scheduledDate": { "type": "string", "maxLength": 20 },
+        "scheduledTime": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "eligibilityCheckId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "govCertificateId": { "type": "string", "maxLength": 80 },
+        "handedOverFromBroker": { "type": "boolean" },
+        "brokerName": { "type": "string", "maxLength": 100 },
+        "handoverTimestamp": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["Requested", "Confirmed", "Completed", "Cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "buyerId",
+        "listingId",
+        "listingTitle",
+        "developerName",
+        "visitMode",
+        "representativeType",
+        "representativeName",
+        "scheduledDate",
+        "scheduledTime",
+        "eligibilityCheckId",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EligibilityCheck": {
+      "title": "EligibilityCheck",
+      "description": "Soft-copy buyer financial/identity eligibility test and company agent double verification with government institutes prior to scheduling a site visit.",
+      "type": "object",
+      "properties": {
+        "buyerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "listingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingTitle": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "developerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "companyAgentName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "monthlyIncome": { "type": "number" },
+        "liquidFunds": { "type": "number" },
+        "creditScoreBand": { "type": "string", "enum": ["760+ Prime", "700-759 Strong", "660-699 Standard", "Below 660"] },
+        "softCopyDocs": { "type": "array", "description": "Up to 6 uploaded soft-copy document metadata records" },
+        "softCopyStatus": { "type": "string", "enum": ["Pending", "Passed", "Needs Review", "Rejected"] },
+        "softCopyScore": { "type": "integer" },
+        "softCopySummary": { "type": "string", "maxLength": 1200 },
+        "govInstitutes": { "type": "array", "description": "Up to 5 government institute double-verification records" },
+        "govVerificationStatus": { "type": "string", "enum": ["Not Started", "Agent Checking", "Double Verified", "Flagged"] },
+        "verifiedByAgentName": { "type": "string", "maxLength": 100 },
+        "govCertificateId": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "buyerId",
+        "buyerName",
+        "listingId",
+        "listingTitle",
+        "developerName",
+        "companyAgentName",
+        "monthlyIncome",
+        "liquidFunds",
+        "creditScoreBand",
+        "softCopyDocs",
+        "softCopyStatus",
+        "softCopyScore",
+        "softCopySummary",
+        "govInstitutes",
+        "govVerificationStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NegotiationThread": {
+      "title": "NegotiationThread",
+      "description": "Direct in-app negotiation thread between buyer/renter and company agent or AI robot freelance broker.",
+      "type": "object",
+      "properties": {
+        "buyerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "listingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingTitle": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "developerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "representativeType": { "type": "string", "enum": ["Construction Company Agent", "Freelance Broker"] },
+        "representativeName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "askingPrice": { "type": "number" },
+        "latestOfferAmount": { "type": "number" },
+        "lastMessagePreview": { "type": "string", "maxLength": 240 },
+        "handoverStatus": { "type": "string", "enum": ["ai_robot_broker", "handed_over_to_agent"] },
+        "handedOverToAgentName": { "type": "string", "maxLength": 100 },
+        "handedOverAt": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["Active", "Offer Accepted", "Closed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "buyerId",
+        "buyerName",
+        "listingId",
+        "listingTitle",
+        "developerName",
+        "representativeType",
+        "representativeName",
+        "askingPrice",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NegotiationMessage": {
+      "title": "NegotiationMessage",
+      "description": "Real-time message or structured offer inside a negotiation thread.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "senderRole": { "type": "string", "enum": ["buyer", "agent", "broker"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "messageType": { "type": "string", "enum": ["text", "offer", "visit_ref"] },
+        "offerAmount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "senderRole", "text", "messageType", "createdAt"]
+    },
+    "ManagementTicket": {
+      "title": "ManagementTicket",
+      "description": "Property management maintenance, HOA, utility, or lease renewal ticket.",
+      "type": "object",
+      "properties": {
+        "residentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingTitle": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "unitNumber": { "type": "string", "maxLength": 32 },
+        "category": { "type": "string", "enum": ["Maintenance", "HOA & Amenities", "Utility & Metering", "Lease Renewal", "Inspection"] },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "priority": { "type": "string", "enum": ["Standard", "Urgent"] },
+        "status": { "type": "string", "enum": ["Open", "Dispatched", "In Progress", "Resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["residentId", "listingId", "listingTitle", "category", "title", "priority", "status", "createdAt", "updatedAt"]
+    },
+    "CustomizationRequest": {
+      "title": "CustomizationRequest",
+      "description": "Customer property layout/finish customization request for Construction Company Agent chart sheet dispatch via Email & WhatsApp.",
+      "type": "object",
+      "properties": {
+        "buyerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "buyerEmail": { "type": "string", "maxLength": 200 },
+        "buyerWhatsapp": { "type": "string", "maxLength": 40 },
+        "listingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingTitle": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "developerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "companyAgentName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "propertyCategory": { "type": "string", "enum": ["Residential", "Business"] },
+        "propertySubtype": { "type": "string", "maxLength": 60 },
+        "requestedSpaces": { "type": "object" },
+        "finishPackage": { "type": "string", "maxLength": 120 },
+        "smartAndStructuralNotes": { "type": "string", "maxLength": 1200 },
+        "estimatedAdjustmentUsd": { "type": "number" },
+        "chartSheetCode": { "type": "string", "maxLength": 60 },
+        "deliveryChannels": { "type": "array" },
+        "status": { "type": "string", "enum": ["Submitted", "Agent Preparing Chart Sheet", "Chart Sheet Sent (Email & WhatsApp)"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["buyerId", "buyerName", "buyerEmail", "buyerWhatsapp", "listingId", "listingTitle", "developerName", "companyAgentName", "propertyCategory", "requestedSpaces", "chartSheetCode", "status", "createdAt", "updatedAt"]
+    },
+    "MarketingSubscription": {
+      "title": "MarketingSubscription",
+      "description": "User opt-in registration for living.com WhatsApp Group notifications, newsletters, and marketing advertisements.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 200 },
+        "whatsappNumber": { "type": "string", "maxLength": 40 },
+        "preferredCategory": { "type": "string", "enum": ["Residential", "Business", "Both"] },
+        "whatsappGroupOptIn": { "type": "boolean" },
+        "newsletterOptIn": { "type": "boolean" },
+        "adsOptIn": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "fullName", "email", "whatsappNumber", "preferredCategory", "whatsappGroupOptIn", "newsletterOptIn", "adsOptIn", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles and saved property lists."
+    },
+    "/developers/{developerId}": {
+      "schema": { "$ref": "#/entities/Developer" },
+      "description": "Public construction company brand directory."
+    },
+    "/listings/{listingId}": {
+      "schema": { "$ref": "#/entities/Listing" },
+      "description": "Apartment listings with 360-degree reels, pinned facilities, and history."
+    },
+    "/listings/{listingId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/ReelLike" },
+      "description": "Per-user likes on a listing reel."
+    },
+    "/listings/{listingId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/ReelComment" },
+      "description": "Comments on a listing reel."
+    },
+    "/listings/{listingId}/reviews/{userId}": {
+      "schema": { "$ref": "#/entities/ReelReview" },
+      "description": "Star ratings and reviews on a listing."
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Financing and money transfer transactions."
+    },
+    "/legalDocuments/{docId}": {
+      "schema": { "$ref": "#/entities/LegalDocument" },
+      "description": "Legal document statuses and e-signatures."
+    },
+    "/eligibilityChecks/{checkId}": {
+      "schema": { "$ref": "#/entities/EligibilityCheck" },
+      "description": "Soft-copy buyer eligibility tests and government institute double-verification records."
+    },
+    "/siteVisits/{visitId}": {
+      "schema": { "$ref": "#/entities/SiteVisit" },
+      "description": "Scheduled property site visits gated on double-verified buyer eligibility."
+    },
+    "/negotiations/{threadId}": {
+      "schema": { "$ref": "#/entities/NegotiationThread" },
+      "description": "Direct negotiation chat threads with AI robot freelance brokers and company agents."
+    },
+    "/negotiations/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/NegotiationMessage" },
+      "description": "Messages inside a negotiation thread."
+    },
+    "/managementTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/ManagementTicket" },
+      "description": "Post-closing property management tickets."
+    },
+    "/customizationRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/CustomizationRequest" },
+      "description": "Customer property customization requests for Email & WhatsApp chart sheet dispatch."
+    },
+    "/marketingSubscriptions/{subId}": {
+      "schema": { "$ref": "#/entities/MarketingSubscription" },
+      "description": "Opt-in subscriptions for living.com WhatsApp group, newsletters, and marketing advertisements."
+    }
+  }
+}

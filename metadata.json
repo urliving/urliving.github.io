@@ -1,0 +1,8 @@
+{
+  "name": "VistaSphere 360",
+  "description": "Unified apartment construction marketplace featuring 5 to 15 minute 360-degree panorama video reels, pinned accommodation facilities, interactive Google Maps discovery, full financing and legal documentation pipelines, property management, site visit scheduling, and real-time negotiation chat.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

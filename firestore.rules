@@ -1,0 +1,798 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net — default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Connection validation probe (startup testConnection)
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // --- Pillar 3: Hardened Global Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'ubermadu6@gmail.com'
+      );
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'savedListingIds', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && (!('email' in data) || (data.email is string && data.email.size() <= 200))
+        && data.role in ['buyer', 'renter', 'developer', 'broker']
+        && (!('savedListingIds' in data) || (
+          data.savedListingIds is list && data.savedListingIds.size() <= 50 &&
+          (data.savedListingIds.size() == 0 || data.savedListingIds[0] is string)
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDeveloper(data) {
+      return data.keys().hasAll(['brandName', 'hqCity', 'ownerId', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'brandName', 'tagline', 'hqCity', 'foundedYear', 'verifiedLicense',
+          'totalSold', 'totalRented', 'rating', 'completedProjects', 'ownerId', 'isActive',
+          'createdAt', 'updatedAt'
+        ])
+        && (!('id' in data) || isValidId(data.id))
+        && data.brandName is string && data.brandName.size() >= 2 && data.brandName.size() <= 120
+        && (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 240))
+        && data.hqCity is string && data.hqCity.size() >= 2 && data.hqCity.size() <= 100
+        && (!('foundedYear' in data) || (data.foundedYear is int && data.foundedYear >= 1900 && data.foundedYear <= 2030))
+        && (!('verifiedLicense' in data) || (data.verifiedLicense is string && data.verifiedLicense.size() <= 80))
+        && (!('totalSold' in data) || (data.totalSold is int && data.totalSold >= 0))
+        && (!('totalRented' in data) || (data.totalRented is int && data.totalRented >= 0))
+        && (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 5))
+        && (!('completedProjects' in data) || (data.completedProjects is int && data.completedProjects >= 0))
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidListing(data) {
+      return data.keys().hasAll([
+          'developerId', 'developerName', 'ownerId', 'title', 'buildingName',
+          'listingType', 'status', 'price', 'monthlyRent', 'beds', 'baths', 'sqft',
+          'city', 'streetAddress', 'lat', 'lng', 'heroImage', 'panoramaImage',
+          'reelDurationSeconds', 'reelDescription', 'facilities', 'soldCount', 'rentedCount',
+          'likesCount', 'commentsCount', 'ratingAvg', 'ratingCount', 'isPublished',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'developerId', 'developerName', 'ownerId', 'title', 'buildingName', 'unitNumber',
+          'propertyCategory', 'propertySubtype',
+          'listingType', 'status', 'price', 'monthlyRent', 'zestimate', 'rentZestimate', 'hoaMonthly',
+          'beds', 'baths', 'sqft', 'floor', 'totalFloors', 'yearBuilt',
+          'city', 'neighborhood', 'streetAddress', 'lat', 'lng', 'heroImage', 'panoramaImage',
+          'reelDurationSeconds', 'reelVideoUrl', 'reelDescription', 'facilities',
+          'soldCount', 'rentedCount', 'pastHistory', 'likesCount', 'commentsCount',
+          'ratingAvg', 'ratingCount', 'isPublished', 'spaceSpecs', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.developerId)
+        && data.developerName is string && data.developerName.size() >= 2 && data.developerName.size() <= 120
+        && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 160
+        && data.buildingName is string && data.buildingName.size() >= 2 && data.buildingName.size() <= 120
+        && (!('unitNumber' in data) || (data.unitNumber is string && data.unitNumber.size() <= 32))
+        && (!('propertyCategory' in data) || data.propertyCategory in ['Residential', 'Business'])
+        && (!('propertySubtype' in data) || data.propertySubtype in ['Apartment', 'Flat', 'House', 'Office Suite', 'Commercial Building', 'Retail Hub'])
+        && data.listingType in ['buy', 'rent', 'both']
+        && data.status in ['For Sale', 'For Rent', 'Under Contract', 'Sold', 'Leased']
+        && data.price is number && data.price >= 0
+        && data.monthlyRent is number && data.monthlyRent >= 0
+        && (!('zestimate' in data) || (data.zestimate is number && data.zestimate >= 0))
+        && (!('rentZestimate' in data) || (data.rentZestimate is number && data.rentZestimate >= 0))
+        && (!('hoaMonthly' in data) || (data.hoaMonthly is number && data.hoaMonthly >= 0))
+        && data.beds is int && data.beds >= 0 && data.beds <= 20
+        && data.baths is number && data.baths >= 0 && data.baths <= 20
+        && data.sqft is int && data.sqft >= 100 && data.sqft <= 50000
+        && (!('floor' in data) || (data.floor is int && data.floor >= 0))
+        && (!('totalFloors' in data) || (data.totalFloors is int && data.totalFloors >= 1))
+        && (!('yearBuilt' in data) || (data.yearBuilt is int && data.yearBuilt >= 1900))
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && (!('neighborhood' in data) || (data.neighborhood is string && data.neighborhood.size() <= 100))
+        && data.streetAddress is string && data.streetAddress.size() >= 3 && data.streetAddress.size() <= 200
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.heroImage is string && data.heroImage.size() >= 1 && data.heroImage.size() <= 500
+        && data.panoramaImage is string && data.panoramaImage.size() >= 1 && data.panoramaImage.size() <= 500
+        && data.reelDurationSeconds is int && data.reelDurationSeconds >= 300 && data.reelDurationSeconds <= 900
+        && (!('reelVideoUrl' in data) || (data.reelVideoUrl is string && data.reelVideoUrl.size() <= 500))
+        && data.reelDescription is string && data.reelDescription.size() <= 4000
+        && data.facilities is list && data.facilities.size() <= 15 && (data.facilities.size() == 0 || data.facilities[0] is map)
+        && data.soldCount is int && data.soldCount >= 0
+        && data.rentedCount is int && data.rentedCount >= 0
+        && (!('pastHistory' in data) || (data.pastHistory is list && data.pastHistory.size() <= 12 && (data.pastHistory.size() == 0 || data.pastHistory[0] is map)))
+        && data.likesCount is int && data.likesCount >= 0
+        && data.commentsCount is int && data.commentsCount >= 0
+        && data.ratingAvg is number && data.ratingAvg >= 0 && data.ratingAvg <= 5
+        && data.ratingCount is int && data.ratingCount >= 0
+        && data.isPublished is bool
+        && (!('spaceSpecs' in data) || data.spaceSpecs is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReelLike(data, listingId, userId) {
+      return data.keys().hasAll(['userId', 'listingId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'listingId', 'createdAt'])
+        && data.userId is string && data.userId == userId && data.userId == request.auth.uid
+        && data.listingId is string && data.listingId == listingId && isValidId(data.listingId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReelComment(data, listingId) {
+      return data.keys().hasAll(['userId', 'authorName', 'listingId', 'text', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'authorName', 'listingId', 'text', 'createdAt'])
+        && data.userId is string && data.userId == request.auth.uid
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.listingId is string && data.listingId == listingId && isValidId(data.listingId)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReelReview(data, listingId, userId) {
+      return data.keys().hasAll(['userId', 'authorName', 'listingId', 'stars', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'authorName', 'listingId', 'stars', 'reviewText', 'createdAt', 'updatedAt'])
+        && data.userId is string && data.userId == userId && data.userId == request.auth.uid
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.listingId is string && data.listingId == listingId && isValidId(data.listingId)
+        && data.stars is int && data.stars >= 1 && data.stars <= 5
+        && (!('reviewText' in data) || (data.reviewText is string && data.reviewText.size() <= 800))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll([
+          'buyerId', 'listingId', 'listingTitle', 'developerName', 'transactionType',
+          'paymentPlatform', 'paymentStage', 'financingMode', 'amount', 'currency',
+          'referenceCode', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'buyerId', 'listingId', 'listingTitle', 'developerName', 'transactionType',
+          'paymentPlatform', 'paymentStage', 'financingMode', 'amount', 'currency',
+          'referenceCode', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.buyerId)
+        && isValidId(data.listingId)
+        && data.listingTitle is string && data.listingTitle.size() >= 2 && data.listingTitle.size() <= 160
+        && data.developerName is string && data.developerName.size() >= 2 && data.developerName.size() <= 120
+        && data.transactionType in ['purchase', 'rent']
+        && data.paymentPlatform in ['Stripe', 'Wire / ACH', 'Wise', 'PayPal', 'Revolut', 'Apple Pay', 'USDC Escrow']
+        && data.paymentStage in ['Earnest Deposit', 'Down Payment', 'Security Deposit + 1st Month', 'Closing Settlement', 'Monthly Rent']
+        && data.financingMode in ['Cash', 'Mortgage', 'Developer Installment', 'Monthly Lease']
+        && data.amount is number && data.amount > 0 && data.amount <= 500000000
+        && data.currency is string && data.currency.size() <= 8
+        && data.referenceCode is string && data.referenceCode.size() >= 4 && data.referenceCode.size() <= 64
+        && data.status in ['Initiated', 'Escrow Locked', 'Underwriting', 'Cleared', 'Completed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLegalDocument(data) {
+      return data.keys().hasAll([
+          'buyerId', 'listingId', 'listingTitle', 'developerName', 'docType',
+          'status', 'documentHash', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'buyerId', 'listingId', 'listingTitle', 'transactionId', 'developerName',
+          'docType', 'status', 'signerName', 'documentHash', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.buyerId)
+        && isValidId(data.listingId)
+        && data.listingTitle is string && data.listingTitle.size() >= 2 && data.listingTitle.size() <= 160
+        && (!('transactionId' in data) || isValidId(data.transactionId))
+        && data.developerName is string && data.developerName.size() >= 2 && data.developerName.size() <= 120
+        && data.docType in [
+          'Purchase & Sale Agreement', 'Residential Lease Agreement', 'Title Deed & Encumbrance',
+          'Escrow & Financing Disclosure', 'Structural 10-Yr Warranty', 'HOA & Bylaws Packet'
+        ]
+        && data.status in ['Draft', 'Legal Review', 'Awaiting Signature', 'Signed & Notarized', 'Recorded']
+        && (!('signerName' in data) || (data.signerName is string && data.signerName.size() <= 100))
+        && data.documentHash is string && data.documentHash.size() >= 4 && data.documentHash.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSiteVisit(data) {
+      return data.keys().hasAll([
+          'buyerId', 'listingId', 'listingTitle', 'developerName', 'visitMode',
+          'representativeType', 'representativeName', 'scheduledDate', 'scheduledTime',
+          'eligibilityCheckId', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'buyerId', 'listingId', 'listingTitle', 'developerName', 'visitMode',
+          'representativeType', 'representativeName', 'scheduledDate', 'scheduledTime',
+          'notes', 'eligibilityCheckId', 'govCertificateId', 'handedOverFromBroker',
+          'brokerName', 'handoverTimestamp', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.buyerId)
+        && isValidId(data.listingId)
+        && data.listingTitle is string && data.listingTitle.size() >= 2 && data.listingTitle.size() <= 160
+        && data.developerName is string && data.developerName.size() >= 2 && data.developerName.size() <= 120
+        && data.visitMode in ['In-Person Tour', 'Live 360 Guided Tour']
+        && data.representativeType in ['Construction Company Agent', 'Freelance Broker']
+        && data.representativeName is string && data.representativeName.size() >= 2 && data.representativeName.size() <= 100
+        && data.scheduledDate is string && data.scheduledDate.size() >= 4 && data.scheduledDate.size() <= 20
+        && data.scheduledTime is string && data.scheduledTime.size() >= 3 && data.scheduledTime.size() <= 20
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && isValidId(data.eligibilityCheckId)
+        && (!('govCertificateId' in data) || (data.govCertificateId is string && data.govCertificateId.size() <= 80))
+        && (!('handedOverFromBroker' in data) || data.handedOverFromBroker is bool)
+        && (!('brokerName' in data) || (data.brokerName is string && data.brokerName.size() <= 100))
+        && (!('handoverTimestamp' in data) || (data.handoverTimestamp is string && data.handoverTimestamp.size() <= 40))
+        && data.status in ['Requested', 'Confirmed', 'Completed', 'Cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEligibilityCheck(data) {
+      return data.keys().hasAll([
+          'buyerId', 'buyerName', 'listingId', 'listingTitle', 'developerName',
+          'companyAgentName', 'monthlyIncome', 'liquidFunds', 'creditScoreBand',
+          'softCopyDocs', 'softCopyStatus', 'softCopyScore', 'softCopySummary',
+          'govInstitutes', 'govVerificationStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'buyerId', 'buyerName', 'listingId', 'listingTitle', 'developerName',
+          'companyAgentName', 'monthlyIncome', 'liquidFunds', 'creditScoreBand',
+          'softCopyDocs', 'softCopyStatus', 'softCopyScore', 'softCopySummary',
+          'govInstitutes', 'govVerificationStatus', 'verifiedByAgentName',
+          'govCertificateId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.buyerId)
+        && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 100
+        && isValidId(data.listingId)
+        && data.listingTitle is string && data.listingTitle.size() >= 2 && data.listingTitle.size() <= 160
+        && data.developerName is string && data.developerName.size() >= 2 && data.developerName.size() <= 120
+        && data.companyAgentName is string && data.companyAgentName.size() >= 2 && data.companyAgentName.size() <= 100
+        && data.monthlyIncome is number && data.monthlyIncome >= 0 && data.monthlyIncome <= 100000000
+        && data.liquidFunds is number && data.liquidFunds >= 0 && data.liquidFunds <= 500000000
+        && data.creditScoreBand in ['760+ Prime', '700-759 Strong', '660-699 Standard', 'Below 660']
+        && data.softCopyDocs is list && data.softCopyDocs.size() >= 1 && data.softCopyDocs.size() <= 6 && data.softCopyDocs[0] is map
+        && data.softCopyStatus in ['Pending', 'Passed', 'Needs Review', 'Rejected']
+        && data.softCopyScore is int && data.softCopyScore >= 0 && data.softCopyScore <= 100
+        && data.softCopySummary is string && data.softCopySummary.size() <= 1200
+        && data.govInstitutes is list && data.govInstitutes.size() <= 5 && (data.govInstitutes.size() == 0 || data.govInstitutes[0] is map)
+        && data.govVerificationStatus in ['Not Started', 'Agent Checking', 'Double Verified', 'Flagged']
+        && (!('verifiedByAgentName' in data) || (data.verifiedByAgentName is string && data.verifiedByAgentName.size() <= 100))
+        && (!('govCertificateId' in data) || (data.govCertificateId is string && data.govCertificateId.size() <= 80))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNegotiationThread(data) {
+      return data.keys().hasAll([
+          'buyerId', 'buyerName', 'listingId', 'listingTitle', 'developerName',
+          'representativeType', 'representativeName', 'askingPrice', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'buyerId', 'buyerName', 'listingId', 'listingTitle', 'developerName',
+          'representativeType', 'representativeName', 'askingPrice', 'latestOfferAmount',
+          'lastMessagePreview', 'handoverStatus', 'handedOverToAgentName', 'handedOverAt',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.buyerId)
+        && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 100
+        && isValidId(data.listingId)
+        && data.listingTitle is string && data.listingTitle.size() >= 2 && data.listingTitle.size() <= 160
+        && data.developerName is string && data.developerName.size() >= 2 && data.developerName.size() <= 120
+        && data.representativeType in ['Construction Company Agent', 'Freelance Broker']
+        && data.representativeName is string && data.representativeName.size() >= 2 && data.representativeName.size() <= 100
+        && data.askingPrice is number && data.askingPrice >= 0
+        && (!('latestOfferAmount' in data) || (data.latestOfferAmount is number && data.latestOfferAmount >= 0))
+        && (!('lastMessagePreview' in data) || (data.lastMessagePreview is string && data.lastMessagePreview.size() <= 240))
+        && (!('handoverStatus' in data) || data.handoverStatus in ['ai_robot_broker', 'handed_over_to_agent'])
+        && (!('handedOverToAgentName' in data) || (data.handedOverToAgentName is string && data.handedOverToAgentName.size() <= 100))
+        && (!('handedOverAt' in data) || (data.handedOverAt is string && data.handedOverAt.size() <= 40))
+        && data.status in ['Active', 'Offer Accepted', 'Closed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNegotiationMessage(data) {
+      return data.keys().hasAll(['senderId', 'senderName', 'senderRole', 'text', 'messageType', 'createdAt'])
+        && data.keys().hasOnly(['senderId', 'senderName', 'senderRole', 'text', 'messageType', 'offerAmount', 'createdAt'])
+        && isValidId(data.senderId)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100
+        && data.senderRole in ['buyer', 'agent', 'broker']
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1200
+        && data.messageType in ['text', 'offer', 'visit_ref']
+        && (!('offerAmount' in data) || (data.offerAmount is number && data.offerAmount >= 0))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidManagementTicket(data) {
+      return data.keys().hasAll([
+          'residentId', 'listingId', 'listingTitle', 'category', 'title',
+          'priority', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'residentId', 'listingId', 'listingTitle', 'unitNumber', 'category', 'title',
+          'description', 'priority', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.residentId)
+        && isValidId(data.listingId)
+        && data.listingTitle is string && data.listingTitle.size() >= 2 && data.listingTitle.size() <= 160
+        && (!('unitNumber' in data) || (data.unitNumber is string && data.unitNumber.size() <= 32))
+        && data.category in ['Maintenance', 'HOA & Amenities', 'Utility & Metering', 'Lease Renewal', 'Inspection']
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+        && (!('description' in data) || (data.description is string && data.description.size() <= 1000))
+        && data.priority in ['Standard', 'Urgent']
+        && data.status in ['Open', 'Dispatched', 'In Progress', 'Resolved']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomizationRequest(data) {
+      return data.keys().hasAll([
+          'buyerId', 'buyerName', 'buyerEmail', 'buyerWhatsapp', 'listingId',
+          'listingTitle', 'developerName', 'companyAgentName', 'propertyCategory',
+          'requestedSpaces', 'chartSheetCode', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'buyerId', 'buyerName', 'buyerEmail', 'buyerWhatsapp', 'listingId',
+          'listingTitle', 'developerName', 'companyAgentName', 'propertyCategory',
+          'propertySubtype', 'requestedSpaces', 'finishPackage', 'smartAndStructuralNotes',
+          'estimatedAdjustmentUsd', 'chartSheetCode', 'deliveryChannels', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.buyerId)
+        && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 100
+        && data.buyerEmail is string && data.buyerEmail.size() >= 3 && data.buyerEmail.size() <= 200
+        && data.buyerWhatsapp is string && data.buyerWhatsapp.size() >= 5 && data.buyerWhatsapp.size() <= 40
+        && isValidId(data.listingId)
+        && data.listingTitle is string && data.listingTitle.size() >= 2 && data.listingTitle.size() <= 160
+        && data.developerName is string && data.developerName.size() >= 2 && data.developerName.size() <= 120
+        && data.companyAgentName is string && data.companyAgentName.size() >= 2 && data.companyAgentName.size() <= 100
+        && data.propertyCategory in ['Residential', 'Business']
+        && (!('propertySubtype' in data) || (data.propertySubtype is string && data.propertySubtype.size() <= 60))
+        && data.requestedSpaces is map
+        && (!('finishPackage' in data) || (data.finishPackage is string && data.finishPackage.size() <= 120))
+        && (!('smartAndStructuralNotes' in data) || (data.smartAndStructuralNotes is string && data.smartAndStructuralNotes.size() <= 1200))
+        && (!('estimatedAdjustmentUsd' in data) || (data.estimatedAdjustmentUsd is number && data.estimatedAdjustmentUsd >= 0))
+        && data.chartSheetCode is string && data.chartSheetCode.size() >= 4 && data.chartSheetCode.size() <= 60
+        && (!('deliveryChannels' in data) || (data.deliveryChannels is list && data.deliveryChannels.size() <= 2))
+        && data.status in ['Submitted', 'Agent Preparing Chart Sheet', 'Chart Sheet Sent (Email & WhatsApp)']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMarketingSubscription(data) {
+      return data.keys().hasAll([
+          'userId', 'fullName', 'email', 'whatsappNumber', 'preferredCategory',
+          'whatsappGroupOptIn', 'newsletterOptIn', 'adsOptIn', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'fullName', 'email', 'whatsappNumber', 'preferredCategory',
+          'whatsappGroupOptIn', 'newsletterOptIn', 'adsOptIn', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100
+        && data.email is string && data.email.size() <= 200
+        && data.whatsappNumber is string && data.whatsappNumber.size() <= 40
+        && data.preferredCategory in ['Residential', 'Business', 'Both']
+        && data.whatsappGroupOptIn is bool
+        && data.newsletterOptIn is bool
+        && data.adsOptIn is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Users (Strict PII Isolation)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'savedListingIds', 'updatedAt']))
+        );
+      allow delete: if isAdmin();
+    }
+
+    // 2. Admins (Read-only for self check)
+    match /admins/{adminId} {
+      allow get: if isOwner(adminId);
+    }
+
+    // 3. Developers (Public active directory)
+    match /developers/{developerId} {
+      allow get: if isValidId(developerId) && (existing().isActive == true || isAdmin());
+      allow list: if resource.data.isActive == true || isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(developerId)
+        && isValidDeveloper(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(developerId)
+        && isValidDeveloper(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'brandName', 'tagline', 'hqCity', 'verifiedLicense', 'totalSold', 'totalRented',
+            'completedProjects', 'isActive', 'updatedAt'
+          ]))
+        );
+      allow delete: if isAdmin();
+    }
+
+    // 4. Listings & Subcollections
+    match /listings/{listingId} {
+      allow get: if isValidId(listingId) && (existing().isPublished == true || isOwner(existing().ownerId) || isAdmin());
+      allow list: if resource.data.isPublished == true || (isSignedIn() && resource.data.ownerId == request.auth.uid) || isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(listingId)
+        && isValidListing(incoming())
+        && incoming().ownerId == request.auth.uid
+        && exists(/databases/$(database)/documents/developers/$(incoming().developerId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(listingId)
+        && isValidListing(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().developerId == existing().developerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          // Tier 1: Listing Owner full edits
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'status', 'price', 'monthlyRent', 'zestimate', 'rentZestimate', 'hoaMonthly',
+            'reelDescription', 'facilities', 'soldCount', 'rentedCount', 'pastHistory',
+            'isPublished', 'updatedAt'
+          ])) ||
+          // Tier 2: Engagement counters synced atomically with subcollection write
+          (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt'])) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['ratingAvg', 'ratingCount', 'updatedAt']))
+        );
+      allow delete: if isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid);
+
+      match /likes/{userId} {
+        allow get: if isValidId(listingId) && isValidId(userId) && isOwner(userId);
+        allow list: if isValidId(listingId) && isSignedIn() && resource.data.userId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(listingId) && isValidId(userId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/listings/$(listingId))
+          && isValidReelLike(incoming(), listingId, userId)
+          && incoming().createdAt == request.time;
+        allow delete: if isVerifiedUser() && isValidId(listingId) && isValidId(userId) && isOwner(userId);
+      }
+
+      match /comments/{commentId} {
+        allow get: if isValidId(listingId) && isValidId(commentId) && exists(/databases/$(database)/documents/listings/$(listingId));
+        allow list: if isValidId(listingId) && resource.data.listingId == listingId;
+        allow create: if isVerifiedUser()
+          && isValidId(listingId) && isValidId(commentId)
+          && exists(/databases/$(database)/documents/listings/$(listingId))
+          && isValidReelComment(incoming(), listingId)
+          && incoming().createdAt == request.time;
+        allow delete: if isVerifiedUser() && isValidId(listingId) && isValidId(commentId) && (existing().userId == request.auth.uid || isAdmin());
+      }
+
+      match /reviews/{userId} {
+        allow get: if isValidId(listingId) && isValidId(userId) && exists(/databases/$(database)/documents/listings/$(listingId));
+        allow list: if isValidId(listingId) && resource.data.listingId == listingId;
+        allow create: if isVerifiedUser()
+          && isValidId(listingId) && isValidId(userId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/listings/$(listingId))
+          && isValidReelReview(incoming(), listingId, userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(listingId) && isValidId(userId)
+          && isOwner(userId)
+          && isValidReelReview(incoming(), listingId, userId)
+          && incoming().userId == existing().userId
+          && incoming().listingId == existing().listingId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['stars', 'reviewText', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(listingId) && isValidId(userId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // 5. Transactions (Financing & Online Money Transfers)
+    match /transactions/{transactionId} {
+      allow get: if isValidId(transactionId) && isSignedIn() && (existing().buyerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.buyerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(transactionId)
+        && isValidTransaction(incoming())
+        && incoming().buyerId == request.auth.uid
+        && exists(/databases/$(database)/documents/listings/$(incoming().listingId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(transactionId)
+        && isValidTransaction(incoming())
+        && incoming().buyerId == existing().buyerId
+        && incoming().listingId == existing().listingId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().status != 'Completed' || isAdmin())
+        && (
+          isAdmin() ||
+          (existing().buyerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isAdmin();
+    }
+
+    // 6. Legal Documents
+    match /legalDocuments/{docId} {
+      allow get: if isValidId(docId) && isSignedIn() && (existing().buyerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.buyerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(docId)
+        && isValidLegalDocument(incoming())
+        && incoming().buyerId == request.auth.uid
+        && exists(/databases/$(database)/documents/listings/$(incoming().listingId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(docId)
+        && isValidLegalDocument(incoming())
+        && incoming().buyerId == existing().buyerId
+        && incoming().listingId == existing().listingId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().status != 'Recorded' || isAdmin())
+        && (
+          isAdmin() ||
+          (existing().buyerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'signerName', 'updatedAt']))
+        );
+      allow delete: if isAdmin();
+    }
+
+    // 7. Buyer Eligibility & Government Institute Double Verification
+    match /eligibilityChecks/{checkId} {
+      allow get: if isValidId(checkId) && isSignedIn() && (existing().buyerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.buyerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(checkId)
+        && isValidEligibilityCheck(incoming())
+        && incoming().buyerId == request.auth.uid
+        && incoming().govVerificationStatus == 'Not Started'
+        && exists(/databases/$(database)/documents/listings/$(incoming().listingId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(checkId)
+        && isValidEligibilityCheck(incoming())
+        && incoming().buyerId == existing().buyerId
+        && incoming().listingId == existing().listingId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().govVerificationStatus != 'Double Verified' || isAdmin())
+        && (
+          isAdmin() ||
+          (existing().buyerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'monthlyIncome', 'liquidFunds', 'creditScoreBand', 'softCopyDocs',
+              'softCopyStatus', 'softCopyScore', 'softCopySummary', 'govVerificationStatus', 'updatedAt'
+            ])
+            && incoming().govVerificationStatus in ['Not Started', 'Agent Checking']) ||
+          (existing().buyerId == request.auth.uid
+            && existing().softCopyStatus == 'Passed'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'govInstitutes', 'govVerificationStatus', 'verifiedByAgentName', 'govCertificateId', 'updatedAt'
+            ])
+            && incoming().govVerificationStatus in ['Agent Checking', 'Double Verified', 'Flagged'])
+        );
+      allow delete: if isAdmin();
+    }
+
+    // 8. Site Visits (Gated on Double-Verified Buyer Eligibility)
+    match /siteVisits/{visitId} {
+      allow get: if isValidId(visitId) && isSignedIn() && (existing().buyerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.buyerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(visitId)
+        && isValidSiteVisit(incoming())
+        && incoming().buyerId == request.auth.uid
+        && exists(/databases/$(database)/documents/listings/$(incoming().listingId))
+        && exists(/databases/$(database)/documents/eligibilityChecks/$(incoming().eligibilityCheckId))
+        && get(/databases/$(database)/documents/eligibilityChecks/$(incoming().eligibilityCheckId)).data.buyerId == request.auth.uid
+        && get(/databases/$(database)/documents/eligibilityChecks/$(incoming().eligibilityCheckId)).data.softCopyStatus == 'Passed'
+        && get(/databases/$(database)/documents/eligibilityChecks/$(incoming().eligibilityCheckId)).data.govVerificationStatus == 'Double Verified'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(visitId)
+        && isValidSiteVisit(incoming())
+        && incoming().buyerId == existing().buyerId
+        && incoming().listingId == existing().listingId
+        && incoming().eligibilityCheckId == existing().eligibilityCheckId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (!(existing().status in ['Completed', 'Cancelled']) || isAdmin())
+        && (
+          isAdmin() ||
+          (existing().buyerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['scheduledDate', 'scheduledTime', 'notes', 'status', 'updatedAt']))
+        );
+      allow delete: if isAdmin();
+    }
+
+    // 9. Negotiations & Real-Time Messages (Supports AI Robot Broker -> Company Agent Handover)
+    match /negotiations/{threadId} {
+      allow get: if isValidId(threadId) && isSignedIn() && (existing().buyerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.buyerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(threadId)
+        && isValidNegotiationThread(incoming())
+        && incoming().buyerId == request.auth.uid
+        && exists(/databases/$(database)/documents/listings/$(incoming().listingId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(threadId)
+        && isValidNegotiationThread(incoming())
+        && incoming().buyerId == existing().buyerId
+        && incoming().listingId == existing().listingId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().status != 'Closed' || isAdmin())
+        && (
+          isAdmin() ||
+          (existing().buyerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'representativeType', 'representativeName', 'latestOfferAmount', 'lastMessagePreview',
+            'handoverStatus', 'handedOverToAgentName', 'handedOverAt', 'status', 'updatedAt'
+          ]))
+        );
+      allow delete: if isAdmin();
+
+      match /messages/{messageId} {
+        allow get: if isValidId(threadId) && isValidId(messageId) && isSignedIn() && (
+          get(/databases/$(database)/documents/negotiations/$(threadId)).data.buyerId == request.auth.uid || isAdmin()
+        );
+        allow list: if isValidId(threadId) && isSignedIn() && (
+          get(/databases/$(database)/documents/negotiations/$(threadId)).data.buyerId == request.auth.uid || isAdmin()
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(threadId) && isValidId(messageId)
+          && isValidNegotiationMessage(incoming())
+          && incoming().senderId == request.auth.uid
+          && incoming().createdAt == request.time
+          && (
+            get(/databases/$(database)/documents/negotiations/$(threadId)).data.buyerId == request.auth.uid || isAdmin()
+          );
+        allow delete: if isAdmin();
+      }
+    }
+
+    // 9. Property Management Tickets
+    match /managementTickets/{ticketId} {
+      allow get: if isValidId(ticketId) && isSignedIn() && (existing().residentId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.residentId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(ticketId)
+        && isValidManagementTicket(incoming())
+        && incoming().residentId == request.auth.uid
+        && exists(/databases/$(database)/documents/listings/$(incoming().listingId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(ticketId)
+        && isValidManagementTicket(incoming())
+        && incoming().residentId == existing().residentId
+        && incoming().listingId == existing().listingId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().status != 'Resolved' || isAdmin())
+        && (
+          isAdmin() ||
+          (existing().residentId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['description', 'priority', 'status', 'updatedAt']))
+        );
+      allow delete: if isAdmin();
+    }
+
+    // 10. Property Customization Requests (Agent Chart Sheet via Email & WhatsApp)
+    match /customizationRequests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn() && (existing().buyerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.buyerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidCustomizationRequest(incoming())
+        && incoming().buyerId == request.auth.uid
+        && exists(/databases/$(database)/documents/listings/$(incoming().listingId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidCustomizationRequest(incoming())
+        && incoming().buyerId == existing().buyerId
+        && incoming().listingId == existing().listingId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().buyerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isAdmin();
+    }
+
+    // 11. Community Opt-In (WhatsApp Group, Newsletter & Advertisements)
+    match /marketingSubscriptions/{subId} {
+      allow get: if isValidId(subId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(subId)
+        && isValidMarketingSubscription(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(subId)
+        && isValidMarketingSubscription(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'email', 'whatsappNumber', 'preferredCategory',
+            'whatsappGroupOptIn', 'newsletterOptIn', 'adsOptIn', 'updatedAt'
+          ]))
+        );
+      allow delete: if isAdmin();
+    }
+  }
+}
