@@ -42,8 +42,8 @@ export function formatTimecode(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-const MIN_FOV = 22; // ~4.3x crystal-clear detail zoom
-const DEFAULT_FOV = 76; // 1.2x comfortable Street View default
+const MIN_FOV = 21; // ~4.5x crystal-clear detail zoom
+const DEFAULT_FOV = 74; // 1.3x comfortable Google Street View feel
 const MAX_FOV = 96; // 1.0x wide view
 
 function fovToZoomFactor(fovDeg: number): number {
@@ -51,7 +51,7 @@ function fovToZoomFactor(fovDeg: number): number {
 }
 
 function zoomFactorToFov(zoom: number): number {
-  return Math.max(MIN_FOV, Math.min(MAX_FOV, MAX_FOV / Math.max(1, Math.min(4.36, zoom))));
+  return Math.max(MIN_FOV, Math.min(MAX_FOV, MAX_FOV / Math.max(1, Math.min(4.57, zoom))));
 }
 
 const VERTEX_SHADER_SRC = `
@@ -80,14 +80,13 @@ const FRAGMENT_SHADER_SRC = `
   }
 
   void main() {
-    // Convert screen coordinate to rectilinear 3D camera ray (Google Street View projection)
     float aspect = u_res.x / max(1.0, u_res.y);
     float tanHalfFov = tan(radians(u_fov) * 0.5);
     vec2 ndc = v_uv * 2.0 - 1.0;
 
+    // True Google Street View rectilinear perspective ray projection
     vec3 ray = normalize(vec3(ndc.x * aspect * tanHalfFov, ndc.y * tanHalfFov, 1.0));
 
-    // Apply pitch (X rotation) then yaw (Y rotation)
     float cp = cos(u_pitch);
     float sp = sin(u_pitch);
     vec3 pitched = vec3(
@@ -107,21 +106,20 @@ const FRAGMENT_SHADER_SRC = `
     float lon = atan(worldRay.x, worldRay.z);
     float lat = asin(clamp(worldRay.y, -0.999, 0.999));
 
-    // Mirrored equirectangular mapping across 2pi so 360° spin has zero visible seam
     float u = lon / (2.0 * PI) + 0.5;
     float v = 0.5 - (lat / PI);
 
-    // Light adaptive micro-contrast clarity boost when zoomed in closely
     vec3 color = sampleEquirect(vec2(u, v));
-    if (u_zoom > 1.35) {
-      vec2 eps = vec2(1.0 / 2400.0, 1.0 / 1200.0);
+    // Subtle optical unsharp clarity boost as zoom magnification increases
+    if (u_zoom > 1.25) {
+      vec2 eps = vec2(1.0 / 3200.0, 1.0 / 1600.0);
       vec3 blur = (
         sampleEquirect(vec2(u + eps.x, v)) +
         sampleEquirect(vec2(u - eps.x, v)) +
         sampleEquirect(vec2(u, v + eps.y)) +
         sampleEquirect(vec2(u, v - eps.y))
       ) * 0.25;
-      float strength = min(0.45, (u_zoom - 1.35) * 0.16);
+      float strength = min(0.55, (u_zoom - 1.25) * 0.17);
       color = clamp(color + (color - blur) * strength, 0.0, 1.0);
     }
 
@@ -131,6 +129,7 @@ const FRAGMENT_SHADER_SRC = `
 
 export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
   listing,
+  activePinNumber,
   onSelectPin,
   isLiked,
   isSaved,
@@ -147,7 +146,6 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
   const tiledBufferRef = useRef<HTMLCanvasElement | null>(null);
   const imageLoadedRef = useRef(false);
 
-  // WebGL pipeline refs (with automatic Canvas 2D fallback if WebGL is unavailable)
   const glRef = useRef<WebGLRenderingContext | null>(null);
   const glProgramRef = useRef<WebGLProgram | null>(null);
   const glTexRef = useRef<WebGLTexture | null>(null);
@@ -194,11 +192,11 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
     fovRef.current = fovDeg;
   }, [fovDeg]);
 
-  // Reset timeline when switching listings
+  // Reset view when switching listings
   useEffect(() => {
     setCurrentSec(12);
     const firstYaw = listing.facilities[0]?.yaw ?? 35;
-    const firstPitch = listing.facilities[0]?.pitch ?? 0;
+    const firstPitch = Math.max(-28, Math.min(28, listing.facilities[0]?.pitch ?? 0));
     setYaw(firstYaw);
     setPitch(firstPitch);
     setFovDeg(DEFAULT_FOV);
@@ -207,7 +205,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
     setIsPlaying(true);
   }, [listing.id]);
 
-  // Handle external room/stop jump without rendering any pins inside the video
+  // Handle external highlight seek & camera target
   useEffect(() => {
     if (externalSeekSec !== null) {
       setCurrentSec(Math.min(listing.reelDurationSeconds, Math.max(0, externalSeekSec)));
@@ -222,12 +220,12 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
     if (externalCameraTarget) {
       targetCameraRef.current = {
         yaw: externalCameraTarget.yaw,
-        pitch: externalCameraTarget.pitch,
+        pitch: Math.max(-28, Math.min(28, externalCameraTarget.pitch)),
       };
     }
   }, [externalCameraTarget]);
 
-  // Build full 360° spherical equirectangular texture buffer with high-res mirrored wrap
+  // Build proportion-true 360° spherical equirectangular buffer (never vertically stretched)
   useEffect(() => {
     imageLoadedRef.current = false;
     setMediaError(false);
@@ -235,11 +233,17 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
     img.crossOrigin = 'anonymous';
     img.src = listing.panoramaImage;
     img.onload = () => {
-      const w = img.naturalWidth || 2048;
-      const h = img.naturalHeight || 1024;
-      // Mirror horizontally on a 2:1 spherical equirectangular canvas for zero 360° seam
-      const targetW = Math.min(4096, w * 2);
-      const targetH = Math.min(2048, Math.max(h, Math.round(targetW / 2)));
+      const natW = img.naturalWidth || 1920;
+      const natH = img.naturalHeight || 1080;
+      // Equirectangular 2:1 sphere buffer at high clarity (up to 4096x2048)
+      const targetW = Math.min(4096, Math.max(2048, natW * 2));
+      const targetH = Math.round(targetW / 2);
+      const halfW = targetW / 2;
+
+      // Preserve natural aspect ratio of photography across the equatorial band
+      const naturalBandH = Math.min(targetH, Math.round(halfW * (natH / natW)));
+      const bandTopY = Math.round((targetH - naturalBandH) / 2);
+
       const offscreen = document.createElement('canvas');
       offscreen.width = targetW;
       offscreen.height = targetH;
@@ -247,12 +251,28 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
       if (ctx) {
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
-        // Draw vertical architectural background fill + centered horizon band
-        ctx.drawImage(img, 0, 0, targetW / 2, targetH);
+
+        // Soft top zenith & bottom nadir continuation if bandTopY > 0
+        if (bandTopY > 0) {
+          const zenithGrad = ctx.createLinearGradient(0, 0, 0, bandTopY);
+          zenithGrad.addColorStop(0, '#1c1917');
+          zenithGrad.addColorStop(1, '#292524');
+          ctx.fillStyle = zenithGrad;
+          ctx.fillRect(0, 0, targetW, bandTopY + 4);
+
+          const nadirGrad = ctx.createLinearGradient(0, bandTopY + naturalBandH, 0, targetH);
+          nadirGrad.addColorStop(0, '#292524');
+          nadirGrad.addColorStop(1, '#141311');
+          ctx.fillStyle = nadirGrad;
+          ctx.fillRect(0, bandTopY + naturalBandH - 4, targetW, targetH - (bandTopY + naturalBandH) + 4);
+        }
+
+        // Draw primary half & seamless horizontal mirror across 0°/360° boundary
+        ctx.drawImage(img, 0, bandTopY, halfW, naturalBandH);
         ctx.save();
         ctx.translate(targetW, 0);
         ctx.scale(-1, 1);
-        ctx.drawImage(img, 0, 0, targetW / 2, targetH);
+        ctx.drawImage(img, 0, bandTopY, halfW, naturalBandH);
         ctx.restore();
       }
       tiledBufferRef.current = offscreen;
@@ -264,7 +284,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
     };
   }, [listing.panoramaImage]);
 
-  // Playback timer for 5-15 min reel
+  // Playback timer
   useEffect(() => {
     if (!isPlaying) return;
     const interval = window.setInterval(() => {
@@ -276,7 +296,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
     return () => window.clearInterval(interval);
   }, [isPlaying, playbackSpeed, listing.reelDurationSeconds]);
 
-  // Initialize WebGL spherical projection pipeline on mount
+  // Initialize WebGL rectilinear 360° sphere renderer
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -354,7 +374,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
     glImageDirtyRef.current = true;
   }, []);
 
-  // Main 60fps 360° render loop (WebGL sphere first, crisp 2D fallback if WebGL disabled)
+  // Main 60fps render loop
   useEffect(() => {
     let rafId = 0;
 
@@ -370,7 +390,6 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
           canvas.height = targetH;
         }
 
-        // Smooth camera easing toward external target / double-click / reset
         if (targetCameraRef.current) {
           const diffYaw = ((targetCameraRef.current.yaw - yawRef.current + 540) % 360) - 180;
           const diffPitch = targetCameraRef.current.pitch - pitchRef.current;
@@ -419,7 +438,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
               gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, activeSource);
               glImageDirtyRef.current = false;
             } catch {
-              // ignore cross-origin transient states
+              // ignore transient cross-origin frame states
             }
           }
 
@@ -430,7 +449,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
           gl.uniform1f(glUniformsRef.current.zoom, fovToZoomFactor(fovRef.current));
           gl.drawArrays(gl.TRIANGLES, 0, 6);
         } else {
-          // Crisp Canvas 2D rectilinear crop fallback when WebGL is disabled
+          // Canvas 2D rectilinear fallback if WebGL is unavailable
           const ctx = canvas.getContext('2d');
           if (ctx) {
             ctx.imageSmoothingEnabled = true;
@@ -454,7 +473,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
 
               const normYaw = ((yawRef.current % 360) + 360) % 360;
               const startX = (normYaw / 360) * srcW;
-              const pitchNorm = (pitchRef.current + 45) / 90;
+              const pitchNorm = (pitchRef.current + 36) / 72;
               const maxOffsetY = Math.max(0, srcH - viewSrcH);
               const startY = Math.min(maxOffsetY, Math.max(0, (1 - pitchNorm) * maxOffsetY));
 
@@ -531,11 +550,10 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
   const nudgeLook = (dYaw: number, dPitch: number) => {
     targetCameraRef.current = {
       yaw: (yawRef.current + dYaw + 360) % 360,
-      pitch: Math.max(-62, Math.min(62, pitchRef.current + dPitch)),
+      pitch: Math.max(-34, Math.min(34, pitchRef.current + dPitch)),
     };
   };
 
-  // Drag & Pinch-to-Zoom pointer handling
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     targetCameraRef.current = null;
     activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -579,10 +597,9 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
     if (!isDragging || !dragStartRef.current) return;
     const dx = e.clientX - dragStartRef.current.x;
     const dy = e.clientY - dragStartRef.current.y;
-    // Scale drag speed inversely by current zoom so zoomed-in inspection stays ultra-precise
     const sensitivity = fovRef.current / 520;
     const nextYaw = (dragStartRef.current.yaw - dx * sensitivity + 360) % 360;
-    const nextPitch = Math.max(-62, Math.min(62, dragStartRef.current.pitch + dy * (sensitivity * 0.72)));
+    const nextPitch = Math.max(-34, Math.min(34, dragStartRef.current.pitch + dy * (sensitivity * 0.65)));
     yawRef.current = nextYaw;
     pitchRef.current = nextPitch;
     setYaw(nextYaw);
@@ -601,7 +618,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {
-      // ignore if already released
+      // ignore
     }
   };
 
@@ -616,7 +633,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
     const relX = (e.clientX - rect.left) / Math.max(1, rect.width) - 0.5;
     const relY = 0.5 - (e.clientY - rect.top) / Math.max(1, rect.height);
     const targetYaw = (yawRef.current + relX * fovRef.current + 360) % 360;
-    const targetPitch = Math.max(-62, Math.min(62, pitchRef.current + relY * fovRef.current * 0.65));
+    const targetPitch = Math.max(-34, Math.min(34, pitchRef.current + relY * fovRef.current * 0.6));
     const nextFov = fovRef.current > 36 ? Math.max(MIN_FOV, fovRef.current - 18) : DEFAULT_FOV;
     targetCameraRef.current = { yaw: targetYaw, pitch: targetPitch, fov: nextFov };
   };
@@ -647,6 +664,26 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
     setPlaybackSpeed((prev) => (prev === 1 ? 1.5 : prev === 1.5 ? 2 : 1));
   };
 
+  // Compute screen positions for compact [Pin No + Title] markers ONLY (zero description box inside video)
+  const projectedPins = listing.facilities
+    .map((pin) => {
+      const centerYaw = ((yaw % 360) + 360) % 360;
+      const halfFov = fovDeg / 2;
+      const deltaYaw = ((pin.yaw - centerYaw + 540) % 360) - 180;
+      const visible = Math.abs(deltaYaw) <= halfFov + 8;
+      const xPct = 50 + (deltaYaw / fovDeg) * 100;
+      const clampedPinPitch = Math.max(-24, Math.min(24, pin.pitch));
+      const deltaPitch = clampedPinPitch - pitch;
+      const yPct = 50 - (deltaPitch / (fovDeg * 0.56)) * 100;
+      return {
+        pin,
+        visible,
+        xPct: Math.max(8, Math.min(88, xPct)),
+        yPct: Math.max(18, Math.min(70, yPct)),
+      };
+    })
+    .filter((p) => p.visible);
+
   const zoomFactor = fovToZoomFactor(fovDeg);
   const progressPct = (currentSec / Math.max(1, listing.reelDurationSeconds)) * 100;
 
@@ -669,7 +706,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
         />
       )}
 
-      {/* True Google-Maps-Style 360° Sphere Viewport — zero pins inside video */}
+      {/* Google-Maps-Style 360° View Viewport */}
       <div className="relative w-full h-[460px] sm:h-[520px] lg:h-[580px]">
         <canvas
           ref={canvasRef}
@@ -688,7 +725,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
           </div>
         )}
 
-        {/* Top Contrast Scrim & Google-Maps-style Street HUD */}
+        {/* Top Contrast Scrim & Google-Maps-style 360° HUD */}
         <div className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/75 via-black/30 to-transparent" />
         <div className="absolute top-4 left-4 right-4 flex flex-wrap items-center justify-between gap-3 pointer-events-none">
           <div className="pointer-events-auto flex items-center gap-3 bg-stone-950/75 backdrop-blur-md text-white px-3.5 py-2 rounded-lg border border-white/15">
@@ -707,12 +744,12 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
             <div className="text-xs leading-tight">
               <div className="font-semibold tracking-tight flex items-center gap-2">
                 <span>Google-Style 360° View</span>
-                <span className="font-mono text-[11px] bg-emerald-700/80 px-1.5 py-0.5 rounded text-white tabular-nums">
+                <span className="font-mono text-[11px] bg-emerald-700/85 px-1.5 py-0.5 rounded text-white tabular-nums">
                   {zoomFactor.toFixed(1)}x Zoom
                 </span>
               </div>
               <div className="text-stone-300 font-mono tabular-nums text-[11px]">
-                Drag to rotate 360° · Scroll or Double-Click to Zoom · {Math.round(yaw)}°
+                Drag to look 360° · Scroll, Pinch or +/− to Zoom clearly · {Math.round(yaw)}°
               </div>
             </div>
           </div>
@@ -724,9 +761,36 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
           </div>
         </div>
 
-        {/* Google-Maps-Style Directional Navigation Pad & Dedicated Zoom Stack */}
+        {/* ONLY Pin Number + Title displayed in video — NO pin descriptions in video */}
+        {projectedPins.map(({ pin, xPct, yPct }) => {
+          const isSelected = activePinNumber === pin.pinNumber;
+          return (
+            <button
+              key={pin.pinNumber}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectPin(pin);
+              }}
+              style={{ left: `${xPct}%`, top: `${yPct}%` }}
+              className={`absolute -translate-x-1/2 -translate-y-1/2 z-10 flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold transition-transform duration-150 shadow-lg ${
+                isSelected
+                  ? 'bg-emerald-700 text-white border-white scale-105'
+                  : 'bg-stone-950/80 text-white border-white/30 hover:bg-emerald-700 hover:border-white'
+              }`}
+              aria-label={`Pin ${pin.pinNumber} ${pin.title}`}
+            >
+              <span className="w-5 h-5 rounded bg-white text-stone-950 font-mono font-bold text-[11px] flex items-center justify-center shrink-0 tabular-nums">
+                {pin.pinNumber}
+              </span>
+              <span className="max-w-[150px] truncate whitespace-nowrap">{pin.title}</span>
+            </button>
+          );
+        })}
+
+        {/* Google-Maps-Style Directional Navigation Pad & Dedicated Clear Zoom Stack */}
         <div className="absolute left-4 bottom-24 z-20 flex flex-col gap-2.5">
-          {/* Interactive Look-Around D-Pad for Elder-Friendly Accessibility */}
+          {/* Interactive Look-Around D-Pad */}
           <div className="bg-stone-950/80 backdrop-blur-md border border-white/20 rounded-xl p-1.5 grid grid-cols-3 gap-0.5 w-[108px] text-white shadow-lg">
             <div />
             <button
@@ -748,16 +812,10 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => {
-                if (listing.facilities[0]) {
-                  onSelectPin(listing.facilities[0]);
-                } else {
-                  resetView();
-                }
-              }}
-              aria-label="Center 360 view"
-              title="Center camera"
-              className="h-8 rounded-md bg-emerald-700/80 hover:bg-emerald-600 flex items-center justify-center transition-colors text-[10px] font-mono font-bold"
+              onClick={resetView}
+              aria-label="Reset 360 view"
+              title="Reset center & 1x zoom"
+              className="h-8 rounded-md bg-emerald-700/85 hover:bg-emerald-600 flex items-center justify-center transition-colors text-[10px] font-mono font-bold"
             >
               360°
             </button>
@@ -797,7 +855,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
               <input
                 type="range"
                 min={1}
-                max={4.3}
+                max={4.5}
                 step={0.1}
                 value={zoomFactor}
                 onChange={(e) => applyFov(zoomFactorToFov(Number(e.target.value)))}
@@ -805,7 +863,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
                 className="w-20 h-1.5 accent-emerald-500 cursor-pointer"
               />
               <span className="text-[10px] font-mono text-emerald-300 tabular-nums">
-                {zoomFactor.toFixed(1)}x Magnification
+                {zoomFactor.toFixed(1)}x Clear Zoom
               </span>
             </div>
             <button
@@ -833,7 +891,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
           </div>
         </div>
 
-        {/* Right Vertical Action Rail (Social & Save Actions) */}
+        {/* Right Vertical Action Rail */}
         <div className="absolute right-3 bottom-24 z-20 flex flex-col items-center gap-3">
           <button
             type="button"
@@ -914,7 +972,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
           </button>
         </div>
 
-        {/* Clean Bottom Scrubber & Playback Controls (NO pins displayed on video timeline) */}
+        {/* Clean Bottom Scrubber & Playback Controls */}
         <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/65 to-transparent pt-8 pb-3.5 px-4 z-20">
           <div className="relative mb-3 flex items-center">
             <input

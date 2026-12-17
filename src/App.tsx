@@ -102,7 +102,6 @@ import { SiteVisitModal } from './components/SiteVisitModal';
 import { NegotiationChatDrawer } from './components/NegotiationChatDrawer';
 import { CustomerCareChatDrawer } from './components/CustomerCareChatDrawer';
 import { GuidedPreferenceModal } from './components/GuidedPreferenceModal';
-import { EasyFinderSideTab } from './components/EasyFinderSideTab';
 import { PropertyCustomizationModal } from './components/PropertyCustomizationModal';
 import {
   CommunityOptInModal,
@@ -962,21 +961,6 @@ function MarketplaceShell() {
           {/* PAGE 1: DISCOVER (Zillow Search Hero + Ranked Deals Grid + 360° Theater / Split Map) */}
           {section === 'discover' && (
             <div className="space-y-6">
-              {!guidedModalOpen && (
-                <EasyFinderSideTab
-                  filters={filters}
-                  totalMatching={filteredRankedListings.length}
-                  onChangeFilters={handleApplyMarketplaceFilters}
-                  onOpenPopupWizard={() => setGuidedModalOpen(true)}
-                  onApplyAndScroll={() =>
-                    discoverResultsRef.current?.scrollIntoView({
-                      behavior: 'smooth',
-                      block: 'start',
-                    })
-                  }
-                />
-              )}
-
               <ZillowSearchHero
                 listings={effectiveListings}
                 filters={filters}

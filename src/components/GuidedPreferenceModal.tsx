@@ -151,9 +151,9 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
             type="button"
             onClick={handleFinish}
             className="px-3 py-2 rounded-lg text-xs font-semibold text-stone-700 border border-stone-200 bg-[#FAF8F5] hover:bg-stone-100 hover:text-stone-950 min-h-[40px] flex items-center gap-1.5"
-            aria-label="Close popup and dock filters into Easy Finder side tab"
+            aria-label="Apply filters and close popup"
           >
-            <span>Dock to Easy Finder</span>
+            <span>Apply &amp; Close</span>
             <X className="w-4 h-4" />
           </button>
         </div>
