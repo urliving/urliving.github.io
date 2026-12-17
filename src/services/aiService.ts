@@ -1,5 +1,21 @@
 import { CreditScoreBand, Listing, SoftCopyStatus } from '../types/marketplace';
 
+const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '').replace(/\/$/, '');
+
+function apiUrl(path: string): string {
+  return `${API_BASE}${path}`;
+}
+
+async function parseJsonOrThrow(res: Response): Promise<Record<string, unknown>> {
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(
+      'AI server routes are unavailable on static hosting. Publish the backend in AI Studio and set VITE_API_BASE_URL in GitHub repository variables.'
+    );
+  }
+  return (await res.json()) as Record<string, unknown>;
+}
+
 export interface CustomerCareMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -13,7 +29,7 @@ export async function askCustomerCareAI(params: {
   displayName?: string;
   isAuthenticated?: boolean;
 }): Promise<string> {
-  const res = await fetch('/api/ai/customer-care', {
+  const res = await fetch(apiUrl('/api/ai/customer-care'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -36,7 +52,7 @@ export async function askCustomerCareAI(params: {
     }),
   });
 
-  const data = (await res.json()) as { reply?: string; error?: string };
+  const data = (await parseJsonOrThrow(res)) as { reply?: string; error?: string };
   if (!res.ok || !data.reply) {
     throw new Error(data.error || 'Customer care AI request failed.');
   }
@@ -56,19 +72,24 @@ export async function requestAiRobotBrokerReply(params: {
   eligibilityStatus: string;
   history: Array<{ senderRole: string; senderName: string; text: string }>;
 }): Promise<{ replyText: string; recommendedAction: string }> {
-  const res = await fetch('/api/ai/broker-reply', {
+  const res = await fetch(apiUrl('/api/ai/broker-reply'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
   });
 
-  const data = (await res.json()) as { replyText?: string; recommendedAction?: string; error?: string };
+  const data = (await parseJsonOrThrow(res)) as {
+    replyText?: string;
+    recommendedAction?: string;
+    error?: string;
+  };
   if (!res.ok || !data.replyText) {
     throw new Error(data.error || 'AI Robot Broker response failed.');
   }
   return {
     replyText: data.replyText,
-    recommendedAction: data.recommendedAction || 'Complete eligibility verification to schedule your site visit.',
+    recommendedAction:
+      data.recommendedAction || 'Complete eligibility verification to schedule your site visit.',
   };
 }
 
@@ -93,13 +114,13 @@ export async function analyzeSoftCopyEligibilityAI(params: {
   softCopySummary: string;
   recommendedInstitutes: Array<{ instituteName: string; checkType: string }>;
 }> {
-  const res = await fetch('/api/ai/verify-eligibility', {
+  const res = await fetch(apiUrl('/api/ai/verify-eligibility'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
   });
 
-  const data = (await res.json()) as {
+  const data = (await parseJsonOrThrow(res)) as {
     softCopyStatus?: SoftCopyStatus;
     softCopyScore?: number;
     softCopySummary?: string;

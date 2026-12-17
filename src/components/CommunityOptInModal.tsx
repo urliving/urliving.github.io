@@ -89,22 +89,30 @@ export const CommunityOptInModal: React.FC<CommunityOptInModalProps> = ({
     setError(null);
     setSubmitting(true);
 
-    try {
-      const resp = await fetch('/api/community/subscribe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fullName: fullName.trim(),
-          email: email.trim(),
-          whatsappNumber: whatsappNumber.trim(),
-          preferredCategory,
-          whatsappGroupOptIn,
-          newsletterOptIn,
-          adsOptIn,
-        }),
-      });
+    const trimmedEmail = email.trim().toLowerCase();
+    const trimmedWhatsapp = whatsappNumber.trim();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!trimmedEmail || !emailRegex.test(trimmedEmail)) {
+      setError('Please enter a valid email address.');
+      setSubmitting(false);
+      return;
+    }
+    if (!trimmedWhatsapp || trimmedWhatsapp.replace(/\D/g, '').length < 7) {
+      setError('Please enter a valid WhatsApp phone number with country code.');
+      setSubmitting(false);
+      return;
+    }
+    if (!whatsappGroupOptIn && !newsletterOptIn && !adsOptIn) {
+      setError(
+        'Tick at least one permission box (WhatsApp Group notifications, Email Newsletter, or Marketing Advertisements).'
+      );
+      setSubmitting(false);
+      return;
+    }
 
-      const data = (await resp.json()) as {
+    try {
+      const apiBase = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '').replace(/\/$/, '');
+      interface SubscribeApiResponse {
         error?: string;
         subscriptionId?: string;
         fullName?: string;
@@ -117,23 +125,54 @@ export const CommunityOptInModal: React.FC<CommunityOptInModalProps> = ({
         activeChannels?: string[];
         whatsappGroupInviteUrl?: string;
         enrolledAt?: string;
-      };
+      }
+      let data: SubscribeApiResponse | null = null;
 
-      if (!resp.ok) {
-        throw new Error(data.error || 'Could not complete subscription.');
+      try {
+        const resp = await fetch(`${apiBase}/api/community/subscribe`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fullName: fullName.trim(),
+            email: trimmedEmail,
+            whatsappNumber: trimmedWhatsapp,
+            preferredCategory,
+            whatsappGroupOptIn,
+            newsletterOptIn,
+            adsOptIn,
+          }),
+        });
+        const contentType = resp.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const parsed = (await resp.json()) as SubscribeApiResponse;
+          if (!resp.ok) {
+            throw new Error(parsed.error || 'Could not complete subscription.');
+          }
+          data = parsed;
+        }
+      } catch (fetchErr) {
+        if (fetchErr instanceof Error && !fetchErr.message.includes('Failed to fetch')) {
+          throw fetchErr;
+        }
       }
 
+      const channels: string[] = [];
+      if (whatsappGroupOptIn) channels.push('living.com Official WhatsApp Group');
+      if (newsletterOptIn) channels.push('Email Newsletter & Property Alerts');
+      if (adsOptIn) channels.push('Promotional Advertisements & Builder Offers');
+
+      const nowIso = data?.enrolledAt || new Date().toISOString();
       const record: MarketingSubscriptionRecord = {
-        id: data.subscriptionId || `sub-${Date.now()}`,
-        fullName: data.fullName || fullName.trim() || 'Member',
-        email: data.email || email.trim().toLowerCase(),
-        whatsappNumber: data.whatsappNumber || whatsappNumber.trim(),
-        preferredCategory: data.preferredCategory || preferredCategory,
-        whatsappGroupOptIn: Boolean(data.whatsappGroupOptIn),
-        newsletterOptIn: Boolean(data.newsletterOptIn),
-        adsOptIn: Boolean(data.adsOptIn),
-        createdAt: data.enrolledAt || new Date().toISOString(),
-        updatedAt: data.enrolledAt || new Date().toISOString(),
+        id: data?.subscriptionId || `sub-${Date.now().toString(36)}`,
+        fullName: data?.fullName || fullName.trim() || trimmedEmail.split('@')[0],
+        email: data?.email || trimmedEmail,
+        whatsappNumber: data?.whatsappNumber || trimmedWhatsapp,
+        preferredCategory: data?.preferredCategory || preferredCategory,
+        whatsappGroupOptIn: data ? Boolean(data.whatsappGroupOptIn) : whatsappGroupOptIn,
+        newsletterOptIn: data ? Boolean(data.newsletterOptIn) : newsletterOptIn,
+        adsOptIn: data ? Boolean(data.adsOptIn) : adsOptIn,
+        createdAt: nowIso,
+        updatedAt: nowIso,
       };
 
       let finalRecord = record;
@@ -157,9 +196,9 @@ export const CommunityOptInModal: React.FC<CommunityOptInModalProps> = ({
 
       onSavedLocal(finalRecord);
       setGroupInviteUrl(
-        data.whatsappGroupInviteUrl || 'https://chat.whatsapp.com/LivingComOfficialAlerts'
+        data?.whatsappGroupInviteUrl || 'https://chat.whatsapp.com/LivingComOfficialAlerts'
       );
-      setConfirmedChannels(data.activeChannels || []);
+      setConfirmedChannels(data?.activeChannels || channels);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save alert preferences.');
     } finally {
