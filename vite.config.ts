@@ -29,6 +29,22 @@ export default defineConfig(() => {
           const indexHtml = path.join(distDir, 'index.html');
           const fallbackHtml = path.join(distDir, '404.html');
           if (fs.existsSync(indexHtml)) {
+            let html = fs.readFileSync(indexHtml, 'utf8');
+            html = html.replace(
+              /<link\s+rel="stylesheet"[^>]*href="([^"]+\.css)"[^>]*>/g,
+              (fullTag, href: string) => {
+                const relCssPath = href.replace(/^\//, '');
+                const candidates = [
+                  path.join(distDir, relCssPath),
+                  path.join(distDir, 'assets', path.basename(relCssPath)),
+                ];
+                const found = candidates.find((p) => fs.existsSync(p));
+                if (!found) return fullTag;
+                const cssContent = fs.readFileSync(found, 'utf8').replace(/<\/style/gi, '<\\/style');
+                return `<style>${cssContent}</style>`;
+              }
+            );
+            fs.writeFileSync(indexHtml, html);
             fs.copyFileSync(indexHtml, fallbackHtml);
           }
           if (fs.existsSync(distDir)) {

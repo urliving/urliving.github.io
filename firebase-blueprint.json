@@ -82,6 +82,13 @@
         "ratingCount": { "type": "integer" },
         "isPublished": { "type": "boolean" },
         "spaceSpecs": { "type": "object", "description": "Detailed residential or commercial room/space counts" },
+        "discountPercent": { "type": "number" },
+        "offerHeadline": { "type": "string", "maxLength": 160 },
+        "isPromotedAd": { "type": "boolean" },
+        "adTier": { "type": "string", "enum": ["Spotlight Reel Ad", "Featured Map & Feed Boost", "Global Campaign Takeover"] },
+        "walkScore": { "type": "integer" },
+        "transitScore": { "type": "integer" },
+        "schoolRating": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -166,13 +173,20 @@
         "listingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "listingTitle": { "type": "string", "minLength": 2, "maxLength": 160 },
         "developerName": { "type": "string", "minLength": 2, "maxLength": 120 },
-        "transactionType": { "type": "string", "enum": ["purchase", "rent"] },
+        "transactionType": { "type": "string", "enum": ["purchase", "rent", "ad"] },
+        "purchasePlan": { "type": "string", "enum": ["Full Payment", "Installment", "Loan"] },
+        "countryCode": { "type": "string", "maxLength": 8 },
         "paymentPlatform": { "type": "string", "enum": ["Stripe", "Wire / ACH", "Wise", "PayPal", "Revolut", "Apple Pay", "USDC Escrow"] },
-        "paymentStage": { "type": "string", "enum": ["Earnest Deposit", "Down Payment", "Security Deposit + 1st Month", "Closing Settlement", "Monthly Rent"] },
+        "paymentStage": { "type": "string", "enum": ["Earnest Deposit", "Down Payment", "Security Deposit + 1st Month", "Closing Settlement", "Monthly Rent", "Installment Milestone", "Broker Fixed Fee Settlement", "Reel Ad Placement"] },
         "financingMode": { "type": "string", "enum": ["Cash", "Mortgage", "Developer Installment", "Monthly Lease"] },
         "amount": { "type": "number" },
         "currency": { "type": "string", "maxLength": 8 },
         "referenceCode": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "bankDispatchRef": { "type": "string", "maxLength": 80 },
+        "govDispatchRef": { "type": "string", "maxLength": 80 },
+        "brokerFeeAmount": { "type": "number" },
+        "negotiatedDiscountPct": { "type": "number" },
+        "recipientParty": { "type": "string", "maxLength": 140 },
         "status": { "type": "string", "enum": ["Initiated", "Escrow Locked", "Underwriting", "Cleared", "Completed"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -412,6 +426,50 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "fullName", "email", "whatsappNumber", "preferredCategory", "whatsappGroupOptIn", "newsletterOptIn", "adsOptIn", "createdAt", "updatedAt"]
+    },
+    "PaidReelAd": {
+      "title": "PaidReelAd",
+      "description": "Paid 360-degree property reel advertisement placement.",
+      "type": "object",
+      "properties": {
+        "advertiserId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "advertiserName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "listingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingTitle": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "developerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "adTier": { "type": "string", "enum": ["Spotlight Reel Ad", "Featured Map & Feed Boost", "Global Campaign Takeover"] },
+        "durationDays": { "type": "integer" },
+        "priceUsd": { "type": "number" },
+        "offerHeadline": { "type": "string", "maxLength": 160 },
+        "paymentPlatform": { "type": "string", "enum": ["Stripe", "Wire / ACH", "Wise", "PayPal", "Revolut", "Apple Pay", "USDC Escrow"] },
+        "referenceCode": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "status": { "type": "string", "enum": ["Paid & Active", "Paused"] },
+        "estimatedReach": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["advertiserId", "advertiserName", "listingId", "listingTitle", "developerName", "adTier", "durationDays", "priceUsd", "offerHeadline", "paymentPlatform", "referenceCode", "status", "estimatedReach", "createdAt", "updatedAt"]
+    },
+    "BrokerBargain": {
+      "title": "BrokerBargain",
+      "description": "Human broker hire record for property price bargaining with globally fixed 1.5% fee.",
+      "type": "object",
+      "properties": {
+        "buyerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingTitle": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "brokerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "originalPriceUsd": { "type": "number" },
+        "negotiatedDiscountPct": { "type": "number" },
+        "discountedPriceUsd": { "type": "number" },
+        "fixedFeeRate": { "type": "number" },
+        "fixedBrokerFeeUsd": { "type": "number" },
+        "status": { "type": "string", "enum": ["Bargaining", "Discount Locked", "Fee Paid"] },
+        "paymentReference": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["buyerId", "listingId", "listingTitle", "brokerName", "originalPriceUsd", "negotiatedDiscountPct", "discountedPriceUsd", "fixedFeeRate", "fixedBrokerFeeUsd", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -474,6 +532,14 @@
     "/marketingSubscriptions/{subId}": {
       "schema": { "$ref": "#/entities/MarketingSubscription" },
       "description": "Opt-in subscriptions for living.com WhatsApp group, newsletters, and marketing advertisements."
+    },
+    "/paidReelAds/{adId}": {
+      "schema": { "$ref": "#/entities/PaidReelAd" },
+      "description": "Paid 360-degree property reel advertisements."
+    },
+    "/brokerBargains/{bargainId}": {
+      "schema": { "$ref": "#/entities/BrokerBargain" },
+      "description": "Human broker bargain engagements and fixed 1.5% broker fee records."
     }
   }
 }

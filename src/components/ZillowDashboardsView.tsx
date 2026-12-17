@@ -13,6 +13,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import {
+  BrokerBargainRecord,
   CustomizationRequestRecord,
   Developer,
   EligibilityCheckRecord,
@@ -21,10 +22,11 @@ import {
   ManagementTicket,
   MarketingSubscriptionRecord,
   NegotiationThread,
+  PaidReelAdRecord,
   SiteVisitRecord,
   TransactionRecord,
 } from '../types/marketplace';
-import { formatCurrency } from './ReelsFeedView';
+import { formatCurrency } from '../services/currencyStore';
 
 interface ZillowDashboardsViewProps {
   listings: Listing[];
@@ -37,6 +39,8 @@ interface ZillowDashboardsViewProps {
   negotiations: NegotiationThread[];
   tickets: ManagementTicket[];
   customizationRequests: CustomizationRequestRecord[];
+  paidReelAds: PaidReelAdRecord[];
+  brokerBargains: BrokerBargainRecord[];
   marketingSubscription: MarketingSubscriptionRecord | null;
   onWatchReel: (listing: Listing) => void;
   onOpenTransactions: () => void;
@@ -56,6 +60,8 @@ export const ZillowDashboardsView: React.FC<ZillowDashboardsViewProps> = ({
   negotiations,
   tickets,
   customizationRequests,
+  paidReelAds,
+  brokerBargains,
   marketingSubscription,
   onWatchReel,
   onOpenTransactions,
@@ -256,6 +262,70 @@ export const ZillowDashboardsView: React.FC<ZillowDashboardsViewProps> = ({
                     >
                       {d.status}
                     </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h2 className="text-base font-semibold text-slate-900">
+                Human Broker Bargains (1.5% Fixed Fee) ({brokerBargains.length})
+              </h2>
+            </div>
+            {brokerBargains.length === 0 ? (
+              <div className="p-6 text-sm text-slate-500">
+                No active human broker bargains yet. Hire a Human Broker in Step 5 of Buy &amp; Close to negotiate an extra discount.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-200">
+                {brokerBargains.map((b) => (
+                  <div key={b.id} className="p-4 flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold text-slate-900">{b.listingTitle}</div>
+                      <div className="text-xs text-slate-500 mt-0.5">
+                        {b.brokerName} · {b.negotiatedDiscountPct}% Bargain · New Price {formatCurrency(b.discountedPriceUsd)}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-sm font-mono font-semibold text-teal-700 tabular-nums">
+                        {formatCurrency(b.fixedBrokerFeeUsd)} fee
+                      </div>
+                      <div className="text-xs font-medium text-emerald-700">{b.status}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h2 className="text-base font-semibold text-slate-900">
+                Active Paid 360° Reel Ads ({paidReelAds.length})
+              </h2>
+            </div>
+            {paidReelAds.length === 0 ? (
+              <div className="p-6 text-sm text-slate-500">
+                No paid reel ad campaigns active yet. Launch a campaign inside Builders &amp; Ads.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-200">
+                {paidReelAds.map((ad) => (
+                  <div key={ad.id} className="p-4 flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold text-slate-900">{ad.listingTitle}</div>
+                      <div className="text-xs text-slate-500 mt-0.5">
+                        {ad.adTier} · {ad.paymentPlatform} · {ad.referenceCode}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-sm font-mono font-semibold text-slate-900 tabular-nums">
+                        {formatCurrency(ad.priceUsd)}
+                      </div>
+                      <div className="text-xs font-medium text-emerald-700">{ad.status}</div>
+                    </div>
                   </div>
                 ))}
               </div>

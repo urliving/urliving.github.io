@@ -23,6 +23,10 @@ import {
   getListingSpaceValue,
   matchesMarketplaceFilters,
 } from '../utils/spaceFilters';
+import {
+  getEffectiveDiscountedPrice,
+  rankMarketplaceListings,
+} from '../data/countryPurchaseRules';
 import { formatTimecode, Panorama360ReelPlayer } from './Panorama360ReelPlayer';
 import { SpaceSpecsFilterBar } from './SpaceSpecsFilterBar';
 
@@ -52,13 +56,8 @@ interface ReelsFeedViewProps {
   onRequestSignIn: () => void;
 }
 
-export function formatCurrency(amount: number): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 0,
-  }).format(amount);
-}
+import { formatCompactCurrency, formatCurrency } from '../services/currencyStore';
+export { formatCompactCurrency, formatCurrency };
 
 export const ReelsFeedView: React.FC<ReelsFeedViewProps> = ({
   listings,
@@ -105,7 +104,9 @@ export const ReelsFeedView: React.FC<ReelsFeedViewProps> = ({
   const commentsSectionRef = useRef<HTMLDivElement | null>(null);
   const reviewSectionRef = useRef<HTMLDivElement | null>(null);
 
-  const filteredQueue = listings.filter((item) => matchesMarketplaceFilters(item, filters));
+  const filteredQueue = rankMarketplaceListings(
+    listings.filter((item) => matchesMarketplaceFilters(item, filters))
+  );
 
   const selectedSpaceFields =
     selectedListing.propertyCategory === 'Business'
@@ -201,6 +202,8 @@ export const ReelsFeedView: React.FC<ReelsFeedViewProps> = ({
             <div className="flex lg:flex-col gap-3 overflow-x-auto lg:overflow-y-auto lg:max-h-[700px] pb-2 lg:pb-0 pr-0 lg:pr-1">
             {filteredQueue.map((item) => {
               const isActive = item.id === selectedListing.id;
+              const effPrice = getEffectiveDiscountedPrice(item);
+              const hasDisc = (item.discountPercent || 0) > 0;
               return (
                 <button
                   key={item.id}
@@ -226,15 +229,26 @@ export const ReelsFeedView: React.FC<ReelsFeedViewProps> = ({
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="text-[11px] font-medium text-teal-700 truncate">
-                        {item.developerName} · {item.propertyCategory || 'Residential'} ({item.propertySubtype || 'Apartment'})
+                        {hasDisc
+                          ? `${item.discountPercent}% Offer · ${item.developerName}`
+                          : item.isPromotedAd
+                          ? `Sponsored Ad · ${item.developerName}`
+                          : `${item.developerName} · ${item.propertySubtype || 'Apartment'}`}
                       </div>
                       <div className="text-xs font-semibold text-slate-900 line-clamp-2 mt-0.5">
                         {item.buildingName} · {item.unitNumber}
                       </div>
-                      <div className="text-xs font-mono text-slate-700 mt-1 tabular-nums">
-                        {item.listingType === 'rent'
-                          ? `${formatCurrency(item.monthlyRent)}/mo`
-                          : formatCurrency(item.price)}
+                      <div className="text-xs font-mono text-slate-900 mt-1 tabular-nums flex items-baseline gap-1.5">
+                        <span>
+                          {item.listingType === 'rent'
+                            ? `${formatCurrency(item.monthlyRent)}/mo`
+                            : formatCurrency(effPrice)}
+                        </span>
+                        {hasDisc && item.listingType !== 'rent' && (
+                          <span className="text-[10px] text-slate-400 line-through">
+                            {formatCurrency(item.price)}
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
                         {item.soldCount} Sold · {item.rentedCount} Rented
@@ -299,10 +313,21 @@ export const ReelsFeedView: React.FC<ReelsFeedViewProps> = ({
                 <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
                   {selectedListing.title}
                 </h1>
+                {selectedListing.offerHeadline && (
+                  <div className="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5 w-fit">
+                    {selectedListing.discountPercent ? `${selectedListing.discountPercent}% Offer · ` : ''}
+                    {selectedListing.offerHeadline}
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600 tabular-nums">
                   <span className="font-mono font-semibold text-slate-900 text-base">
-                    {formatCurrency(selectedListing.price)} Purchase
+                    {formatCurrency(getEffectiveDiscountedPrice(selectedListing))} Purchase
                   </span>
+                  {(selectedListing.discountPercent || 0) > 0 && (
+                    <span className="font-mono text-xs text-slate-400 line-through">
+                      {formatCurrency(selectedListing.price)}
+                    </span>
+                  )}
                   <span aria-hidden="true">·</span>
                   <span className="font-mono font-semibold text-slate-900">
                     {formatCurrency(selectedListing.monthlyRent)}/mo Rent
@@ -314,7 +339,7 @@ export const ReelsFeedView: React.FC<ReelsFeedViewProps> = ({
                   </span>
                   <span aria-hidden="true">·</span>
                   <span>
-                    Zestimate {formatCurrency(selectedListing.zestimate)}
+                    Zestimate {formatCurrency(selectedListing.zestimate)} · Walk {selectedListing.walkScore ?? 85}
                   </span>
                 </div>
               </div>

@@ -48,6 +48,8 @@ export interface MarketplaceFilterState {
   dealType: 'all' | 'buy' | 'rent';
   subtype: 'All' | PropertySubtype;
   minSpaces: Partial<Record<SpaceSpecKey, number>>;
+  searchQuery?: string;
+  onlyDiscounts?: boolean;
 }
 
 export const DEFAULT_MARKETPLACE_FILTERS: MarketplaceFilterState = {
@@ -55,6 +57,8 @@ export const DEFAULT_MARKETPLACE_FILTERS: MarketplaceFilterState = {
   dealType: 'all',
   subtype: 'All',
   minSpaces: {},
+  searchQuery: '',
+  onlyDiscounts: false,
 };
 
 export function getSpaceFieldsForCategory(category: 'All' | PropertyCategory): SpaceFieldDef[] {
@@ -97,6 +101,16 @@ export function matchesMarketplaceFilters(
 
   if (filters.dealType === 'buy' && listing.listingType === 'rent') return false;
   if (filters.dealType === 'rent' && listing.listingType === 'buy') return false;
+
+  if (filters.onlyDiscounts && (!listing.discountPercent || listing.discountPercent <= 0)) {
+    return false;
+  }
+
+  if (filters.searchQuery && filters.searchQuery.trim()) {
+    const q = filters.searchQuery.trim().toLowerCase();
+    const haystack = `${listing.title} ${listing.buildingName} ${listing.city} ${listing.neighborhood} ${listing.streetAddress} ${listing.developerName} ${listing.propertySubtype} ${listing.offerHeadline || ''}`.toLowerCase();
+    if (!haystack.includes(q)) return false;
+  }
 
   for (const [k, minVal] of Object.entries(filters.minSpaces)) {
     const required = Number(minVal || 0);

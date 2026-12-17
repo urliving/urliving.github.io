@@ -6,6 +6,7 @@ import {
   Calendar,
   CreditCard,
   DollarSign,
+  Handshake,
   Loader2,
   Lock,
   MessageSquare,
@@ -13,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { NegotiationMessage, NegotiationThread } from '../types/marketplace';
-import { formatCurrency } from './ReelsFeedView';
+import { formatCurrency } from '../services/currencyStore';
 
 interface NegotiationChatDrawerProps {
   isOpen: boolean;
@@ -30,6 +31,7 @@ interface NegotiationChatDrawerProps {
   }) => Promise<void>;
   onScheduleSiteVisitFromThread: (listingId: string) => void;
   onProceedToFinancing: (listingId: string) => void;
+  onHireHumanBroker?: (listingId: string) => void;
   brokerReplying?: boolean;
   brokerError?: string | null;
   isAuthenticated: boolean;
@@ -46,6 +48,7 @@ export const NegotiationChatDrawer: React.FC<NegotiationChatDrawerProps> = ({
   onSendMessage,
   onScheduleSiteVisitFromThread,
   onProceedToFinancing,
+  onHireHumanBroker,
   brokerReplying = false,
   brokerError = null,
   isAuthenticated,
@@ -212,7 +215,20 @@ export const NegotiationChatDrawer: React.FC<NegotiationChatDrawerProps> = ({
                       <span className="font-mono tabular-nums">{formatCurrency(activeThread.askingPrice)}</span>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {isAiRobotBrokerActive && onHireHumanBroker && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onHireHumanBroker(activeThread.listingId);
+                          onClose();
+                        }}
+                        className="px-3 py-1.5 text-xs font-medium text-teal-800 bg-white border border-teal-300 hover:bg-teal-50 rounded-lg flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        <Handshake className="w-3.5 h-3.5" />
+                        <span>Hire Broker (1.5% Fixed Fee)</span>
+                      </button>
+                    )}
                     {isAiRobotBrokerActive && (
                       <button
                         type="button"
@@ -223,7 +239,7 @@ export const NegotiationChatDrawer: React.FC<NegotiationChatDrawerProps> = ({
                         className="px-3 py-1.5 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg flex items-center gap-1.5 whitespace-nowrap"
                       >
                         <Calendar className="w-3.5 h-3.5" />
-                        <span>Schedule Site Visit &amp; Hand Over</span>
+                        <span>Escalate to Builder Agent</span>
                       </button>
                     )}
                     <button
@@ -235,7 +251,7 @@ export const NegotiationChatDrawer: React.FC<NegotiationChatDrawerProps> = ({
                       className="px-3 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg flex items-center gap-1.5 whitespace-nowrap"
                     >
                       <CreditCard className="w-3.5 h-3.5" />
-                      <span>Lock Escrow</span>
+                      <span>Buy &amp; Pay</span>
                     </button>
                   </div>
                 </div>
@@ -246,7 +262,7 @@ export const NegotiationChatDrawer: React.FC<NegotiationChatDrawerProps> = ({
                     <div className="flex items-center gap-2">
                       <Bot className="w-3.5 h-3.5 text-teal-400 shrink-0" />
                       <span>
-                        <strong>AI Robot Freelance Broker Active</strong> — Handles pre-visit offers &amp; eligibility prep until site visit booking triggers handover to Construction Company Agent.
+                        <strong>AI Robot Agent Active</strong> — Handles offers &amp; country eligibility. Anything requiring manual approval escalates to Building Builder Company Agent; hire Human Broker for 1.5% fixed fee bargaining.
                       </span>
                     </div>
                   </div>

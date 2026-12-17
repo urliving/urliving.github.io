@@ -18,11 +18,13 @@ import {
 } from 'firebase/firestore';
 import { auth, clampText, db, handleFirestoreError, OperationType, sanitizeId } from '../lib/firebase';
 import {
+  BrokerBargainRecord,
   CreditScoreBand,
   CustomizationRequestRecord,
   Developer,
   EligibilityCheckRecord,
   FinancingMode,
+  GLOBAL_FIXED_BROKER_FEE_RATE,
   GovInstituteVerification,
   GovVerificationStatus,
   LegalDocStatus,
@@ -34,8 +36,11 @@ import {
   MarketingSubscriptionRecord,
   NegotiationMessage,
   NegotiationThread,
+  PaidReelAdRecord,
+  PaidReelAdTier,
   PaymentPlatform,
   PaymentStage,
+  PurchasePlanType,
   ReelComment,
   ReelReview,
   RepresentativeType,
@@ -210,6 +215,13 @@ export async function ensureListingInFirestore(listing: Listing): Promise<void> 
         ratingCount: Math.round(listing.ratingCount),
         isPublished: true,
         ...(listing.spaceSpecs ? { spaceSpecs: listing.spaceSpecs } : {}),
+        ...(listing.discountPercent ? { discountPercent: Number(listing.discountPercent) } : {}),
+        ...(listing.offerHeadline ? { offerHeadline: clampText(listing.offerHeadline, 160) } : {}),
+        ...(listing.isPromotedAd ? { isPromotedAd: true } : {}),
+        ...(listing.adTier ? { adTier: listing.adTier } : {}),
+        ...(listing.walkScore !== undefined ? { walkScore: Math.round(listing.walkScore) } : {}),
+        ...(listing.transitScore !== undefined ? { transitScore: Math.round(listing.transitScore) } : {}),
+        ...(listing.schoolRating !== undefined ? { schoolRating: Number(listing.schoolRating) } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -269,6 +281,13 @@ export async function fetchPublishedListings(): Promise<Listing[]> {
         ratingCount: data.ratingCount || 1,
         isPublished: Boolean(data.isPublished),
         ...(data.spaceSpecs ? { spaceSpecs: data.spaceSpecs as ListingSpaceSpecs } : {}),
+        ...(data.discountPercent ? { discountPercent: Number(data.discountPercent) } : {}),
+        ...(data.offerHeadline ? { offerHeadline: String(data.offerHeadline) } : {}),
+        ...(data.isPromotedAd ? { isPromotedAd: Boolean(data.isPromotedAd) } : {}),
+        ...(data.adTier ? { adTier: data.adTier as PaidReelAdTier } : {}),
+        ...(data.walkScore !== undefined ? { walkScore: Number(data.walkScore) } : {}),
+        ...(data.transitScore !== undefined ? { transitScore: Number(data.transitScore) } : {}),
+        ...(data.schoolRating !== undefined ? { schoolRating: Number(data.schoolRating) } : {}),
       };
     });
   } catch (error) {
@@ -377,6 +396,10 @@ export async function publishDeveloperListing(listing: Listing, developer?: Deve
       ratingCount: 1,
       isPublished: true,
       ...(listing.spaceSpecs ? { spaceSpecs: listing.spaceSpecs } : {}),
+      ...(listing.discountPercent ? { discountPercent: Number(listing.discountPercent) } : {}),
+      ...(listing.offerHeadline ? { offerHeadline: clampText(listing.offerHeadline, 160) } : {}),
+      ...(listing.isPromotedAd ? { isPromotedAd: true } : {}),
+      ...(listing.adTier ? { adTier: listing.adTier } : {}),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -585,12 +608,19 @@ export function subscribeTransactions(uid: string, onData: (items: TransactionRe
             listingTitle: data.listingTitle,
             developerName: data.developerName,
             transactionType: data.transactionType,
+            purchasePlan: data.purchasePlan,
+            countryCode: data.countryCode,
             paymentPlatform: data.paymentPlatform,
             paymentStage: data.paymentStage,
             financingMode: data.financingMode,
             amount: data.amount,
             currency: data.currency,
             referenceCode: data.referenceCode,
+            bankDispatchRef: data.bankDispatchRef,
+            govDispatchRef: data.govDispatchRef,
+            brokerFeeAmount: data.brokerFeeAmount,
+            negotiatedDiscountPct: data.negotiatedDiscountPct,
+            recipientParty: data.recipientParty,
             status: data.status,
             createdAt: toIso(data.createdAt),
             updatedAt: toIso(data.updatedAt),
@@ -605,12 +635,19 @@ export function subscribeTransactions(uid: string, onData: (items: TransactionRe
 
 export async function createTransaction(params: {
   listing: Listing;
-  transactionType: 'purchase' | 'rent';
+  transactionType: 'purchase' | 'rent' | 'ad';
+  purchasePlan?: PurchasePlanType;
+  countryCode?: string;
   paymentPlatform: PaymentPlatform;
   paymentStage: PaymentStage;
   financingMode: FinancingMode;
   amount: number;
   referenceCode: string;
+  bankDispatchRef?: string;
+  govDispatchRef?: string;
+  brokerFeeAmount?: number;
+  negotiatedDiscountPct?: number;
+  recipientParty?: string;
 }): Promise<string> {
   const user = auth.currentUser;
   if (!user) throw new Error('Sign in required');
@@ -625,12 +662,19 @@ export async function createTransaction(params: {
       listingTitle: clampText(params.listing.title, 160),
       developerName: clampText(params.listing.developerName, 120),
       transactionType: params.transactionType,
+      ...(params.purchasePlan ? { purchasePlan: params.purchasePlan } : {}),
+      ...(params.countryCode ? { countryCode: clampText(params.countryCode, 8) } : {}),
       paymentPlatform: params.paymentPlatform,
       paymentStage: params.paymentStage,
       financingMode: params.financingMode,
       amount: Math.max(1, Number(params.amount)),
       currency: 'USD',
       referenceCode: clampText(params.referenceCode, 64),
+      ...(params.bankDispatchRef ? { bankDispatchRef: clampText(params.bankDispatchRef, 80) } : {}),
+      ...(params.govDispatchRef ? { govDispatchRef: clampText(params.govDispatchRef, 80) } : {}),
+      ...(params.brokerFeeAmount !== undefined ? { brokerFeeAmount: Math.max(0, Number(params.brokerFeeAmount)) } : {}),
+      ...(params.negotiatedDiscountPct !== undefined ? { negotiatedDiscountPct: Math.max(0, Math.min(50, Number(params.negotiatedDiscountPct))) } : {}),
+      ...(params.recipientParty ? { recipientParty: clampText(params.recipientParty, 140) } : {}),
       status: 'Escrow Locked',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -1459,6 +1503,223 @@ export async function saveMarketingSubscription(params: {
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `marketingSubscriptions/${user.uid}`);
+  }
+}
+
+// --- Paid 360° Reel Advertisements ---
+export function subscribePaidReelAds(onData: (items: PaidReelAdRecord[]) => void) {
+  const path = 'paidReelAds';
+  const q = query(collection(db, path), where('status', '==', 'Paid & Active'), limit(40));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            advertiserId: data.advertiserId,
+            advertiserName: data.advertiserName,
+            listingId: data.listingId,
+            listingTitle: data.listingTitle,
+            developerName: data.developerName,
+            adTier: data.adTier as PaidReelAdTier,
+            durationDays: data.durationDays,
+            priceUsd: data.priceUsd,
+            offerHeadline: data.offerHeadline,
+            paymentPlatform: data.paymentPlatform as PaymentPlatform,
+            referenceCode: data.referenceCode,
+            status: data.status,
+            estimatedReach: data.estimatedReach || 25000,
+            createdAt: toIso(data.createdAt),
+            updatedAt: toIso(data.updatedAt),
+          } as PaidReelAdRecord;
+        })
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      onData(list);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export async function createPaidReelAd(params: {
+  listing: Listing;
+  adTier: PaidReelAdTier;
+  durationDays: number;
+  priceUsd: number;
+  offerHeadline: string;
+  paymentPlatform: PaymentPlatform;
+  estimatedReach: number;
+}): Promise<PaidReelAdRecord> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Sign in required');
+  await ensureListingInFirestore(params.listing);
+
+  const adId = `ad-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const refCode = `AD-${params.paymentPlatform.replace(/[^A-Z]/gi, '').slice(0, 4).toUpperCase()}-${Date.now().toString().slice(-6)}`;
+  const advertiserName = clampText(user.displayName || user.email?.split('@')[0] || 'Advertiser', 100);
+  const lstId = sanitizeId(params.listing.id);
+  const cleanHeadline = clampText(params.offerHeadline || 'Featured 360° Builder Showcase', 160);
+  const nowIso = new Date().toISOString();
+
+  try {
+    await setDoc(doc(db, 'paidReelAds', adId), {
+      advertiserId: user.uid,
+      advertiserName,
+      listingId: lstId,
+      listingTitle: clampText(params.listing.title, 160),
+      developerName: clampText(params.listing.developerName, 120),
+      adTier: params.adTier,
+      durationDays: Math.max(1, Math.min(365, Math.round(params.durationDays))),
+      priceUsd: Math.max(1, Number(params.priceUsd)),
+      offerHeadline: cleanHeadline,
+      paymentPlatform: params.paymentPlatform,
+      referenceCode: refCode,
+      status: 'Paid & Active',
+      estimatedReach: Math.max(1000, Math.round(params.estimatedReach)),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // Also record ad payment in transaction ledger for full financial auditability
+    await createTransaction({
+      listing: params.listing,
+      transactionType: 'ad',
+      paymentPlatform: params.paymentPlatform,
+      paymentStage: 'Reel Ad Placement',
+      financingMode: 'Cash',
+      amount: params.priceUsd,
+      referenceCode: refCode,
+      recipientParty: 'living.com Global Ad Network',
+    });
+
+    return {
+      id: adId,
+      advertiserId: user.uid,
+      advertiserName,
+      listingId: lstId,
+      listingTitle: params.listing.title,
+      developerName: params.listing.developerName,
+      adTier: params.adTier,
+      durationDays: params.durationDays,
+      priceUsd: params.priceUsd,
+      offerHeadline: cleanHeadline,
+      paymentPlatform: params.paymentPlatform,
+      referenceCode: refCode,
+      status: 'Paid & Active',
+      estimatedReach: params.estimatedReach,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `paidReelAds/${adId}`);
+  }
+}
+
+// --- Human Broker Bargains (Globally Fixed 1.5% Broker Fee) ---
+export function subscribeBrokerBargains(uid: string, onData: (items: BrokerBargainRecord[]) => void) {
+  const path = 'brokerBargains';
+  const q = query(collection(db, path), where('buyerId', '==', uid), limit(30));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            buyerId: data.buyerId,
+            listingId: data.listingId,
+            listingTitle: data.listingTitle,
+            brokerName: data.brokerName,
+            originalPriceUsd: data.originalPriceUsd,
+            negotiatedDiscountPct: data.negotiatedDiscountPct,
+            discountedPriceUsd: data.discountedPriceUsd,
+            fixedFeeRate: data.fixedFeeRate,
+            fixedBrokerFeeUsd: data.fixedBrokerFeeUsd,
+            status: data.status,
+            paymentReference: data.paymentReference,
+            createdAt: toIso(data.createdAt),
+            updatedAt: toIso(data.updatedAt),
+          } as BrokerBargainRecord;
+        })
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      onData(list);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export async function createOrUpdateBrokerBargain(params: {
+  listing: Listing;
+  negotiatedDiscountPct: number;
+  status?: BrokerBargainRecord['status'];
+  paymentReference?: string;
+}): Promise<BrokerBargainRecord> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Sign in required');
+  await ensureListingInFirestore(params.listing);
+
+  const lstId = sanitizeId(params.listing.id);
+  const bargainId = sanitizeId(`brk-${user.uid.slice(0, 12)}-${lstId}`);
+  const ref = doc(db, 'brokerBargains', bargainId);
+  const brokerName = clampText(
+    params.listing.freelanceBrokerName || 'Marcus Sterling (Certified Global Broker)',
+    100
+  );
+  const originalPriceUsd = Math.max(0, Number(params.listing.price));
+  const clampedDisc = Math.max(0, Math.min(40, Number(params.negotiatedDiscountPct)));
+  const discountedPriceUsd = Math.round(originalPriceUsd * (1 - clampedDisc / 100));
+  const fixedBrokerFeeUsd = Math.round(discountedPriceUsd * GLOBAL_FIXED_BROKER_FEE_RATE);
+  const status = params.status || 'Discount Locked';
+  const nowIso = new Date().toISOString();
+
+  try {
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      await updateDoc(ref, {
+        negotiatedDiscountPct: clampedDisc,
+        discountedPriceUsd,
+        fixedBrokerFeeUsd,
+        status,
+        ...(params.paymentReference ? { paymentReference: clampText(params.paymentReference, 80) } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        buyerId: user.uid,
+        listingId: lstId,
+        listingTitle: clampText(params.listing.title, 160),
+        brokerName,
+        originalPriceUsd,
+        negotiatedDiscountPct: clampedDisc,
+        discountedPriceUsd,
+        fixedFeeRate: GLOBAL_FIXED_BROKER_FEE_RATE,
+        fixedBrokerFeeUsd,
+        status,
+        ...(params.paymentReference ? { paymentReference: clampText(params.paymentReference, 80) } : {}),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return {
+      id: bargainId,
+      buyerId: user.uid,
+      listingId: lstId,
+      listingTitle: params.listing.title,
+      brokerName,
+      originalPriceUsd,
+      negotiatedDiscountPct: clampedDisc,
+      discountedPriceUsd,
+      fixedFeeRate: GLOBAL_FIXED_BROKER_FEE_RATE,
+      fixedBrokerFeeUsd,
+      status,
+      paymentReference: params.paymentReference,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `brokerBargains/${bargainId}`);
   }
 }
 

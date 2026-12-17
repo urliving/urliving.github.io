@@ -107,6 +107,23 @@ export const SpaceSpecsFilterBar: React.FC<SpaceSpecsFilterBarProps> = ({
             ))}
           </div>
 
+          <button
+            type="button"
+            onClick={() =>
+              onChangeFilters({
+                ...filters,
+                onlyDiscounts: !filters.onlyDiscounts,
+              })
+            }
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap ${
+              filters.onlyDiscounts
+                ? 'bg-teal-700 border-teal-700 text-white'
+                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            {filters.onlyDiscounts ? 'Discounts Only: On' : 'Discounts & Offers'}
+          </button>
+
           <select
             value={filters.subtype}
             onChange={(e) =>
@@ -187,7 +204,9 @@ export const SpaceSpecsFilterBar: React.FC<SpaceSpecsFilterBarProps> = ({
               {(activeSpaceCount > 0 ||
                 filters.category !== 'All' ||
                 filters.dealType !== 'all' ||
-                filters.subtype !== 'All') && (
+                filters.subtype !== 'All' ||
+                Boolean(filters.searchQuery) ||
+                Boolean(filters.onlyDiscounts)) && (
                 <button
                   type="button"
                   onClick={() =>
@@ -196,6 +215,8 @@ export const SpaceSpecsFilterBar: React.FC<SpaceSpecsFilterBarProps> = ({
                       dealType: 'all',
                       subtype: 'All',
                       minSpaces: {},
+                      searchQuery: '',
+                      onlyDiscounts: false,
                     })
                   }
                   className="text-xs font-medium text-teal-700 hover:underline flex items-center gap-1"

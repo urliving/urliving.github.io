@@ -8,11 +8,14 @@ import {
   KeyRound,
   Layers,
   Mail,
+  MapPin,
   MessageSquareHeart,
   Minus,
   Plus,
+  Search,
   ShoppingBag,
   Sparkles,
+  Tag,
   X,
 } from 'lucide-react';
 import { Listing, PropertyCategory, PropertySubtype } from '../types/marketplace';
@@ -35,6 +38,8 @@ interface GuidedPreferenceModalProps {
   onClose: () => void;
 }
 
+const POPULAR_CITIES = ['New York', 'Miami', 'Seattle', 'San Francisco', 'Chicago'];
+
 export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
   isOpen,
   listings,
@@ -44,9 +49,9 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
   onClose,
 }) => {
   const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [category, setCategory] = useState<'All' | PropertyCategory>(
-    currentFilters.category === 'All' ? 'Residential' : currentFilters.category
-  );
+  const [searchQuery, setSearchQuery] = useState<string>(currentFilters.searchQuery || '');
+  const [onlyDiscounts, setOnlyDiscounts] = useState<boolean>(Boolean(currentFilters.onlyDiscounts));
+  const [category, setCategory] = useState<'All' | PropertyCategory>(currentFilters.category);
   const [dealType, setDealType] = useState<'all' | 'buy' | 'rent'>(currentFilters.dealType);
   const [subtype, setSubtype] = useState<'All' | PropertySubtype>(currentFilters.subtype);
   const [minSpaces, setMinSpaces] = useState<Partial<Record<SpaceSpecKey, number>>>(
@@ -54,8 +59,8 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
   );
 
   const draftFilters: MarketplaceFilterState = useMemo(
-    () => ({ category, dealType, subtype, minSpaces }),
-    [category, dealType, subtype, minSpaces]
+    () => ({ category, dealType, subtype, minSpaces, searchQuery, onlyDiscounts }),
+    [category, dealType, subtype, minSpaces, searchQuery, onlyDiscounts]
   );
 
   const matchedListings = useMemo(
@@ -63,13 +68,25 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
     [listings, draftFilters]
   );
 
+  const instantSuggestions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return listings
+      .filter((l) =>
+        `${l.title} ${l.buildingName} ${l.city} ${l.neighborhood} ${l.developerName} ${l.streetAddress}`
+          .toLowerCase()
+          .includes(q)
+      )
+      .slice(0, 4);
+  }, [listings, searchQuery]);
+
   if (!isOpen) return null;
 
   const activeSpaceFields =
     category === 'Business' ? COMMERCIAL_SPACE_FIELDS : RESIDENTIAL_SPACE_FIELDS;
   const subtypeChoices = getSubtypesForCategory(category);
 
-  const handleSelectCategory = (nextCat: PropertyCategory) => {
+  const handleSelectCategory = (nextCat: PropertyCategory | 'All') => {
     setCategory(nextCat);
     setSubtype('All');
     setMinSpaces({});
@@ -101,48 +118,50 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-hidden"
       role="dialog"
       aria-modal="true"
-      aria-label="Property purpose and category selector"
+      aria-label="Search homes and guided property finder"
     >
-      <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-3xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+      <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-3xl max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden">
         {/* Top Modal Header */}
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4 bg-white">
-          <div className="flex items-center gap-3">
+        <div className="px-4 sm:px-6 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 bg-white shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
             <LivingLogo size="sm" />
-            <div className="h-4 w-px bg-slate-200" />
-            <div className="text-xs font-medium text-slate-600">
-              Guided Finder · Step {step} of 3
+            <span className="text-slate-300" aria-hidden="true">
+              |
+            </span>
+            <div className="text-xs font-semibold text-slate-700 truncate">
+              Guided Property Search · Step {step} of 3
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-            aria-label="Close guided finder"
+            className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 min-h-[40px] min-w-[40px] flex items-center justify-center"
+            aria-label="Close property search modal"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Step Indicator Rail */}
-        <div className="px-6 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 text-xs">
+        {/* Step Indicator Rail (Large readable labels for every age) */}
+        <div className="px-4 sm:px-6 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 text-xs overflow-x-auto shrink-0">
           {[
-            { num: 1, title: '1. Residential or Commercial' },
-            { num: 2, title: '2. Buy or Rent' },
-            { num: 3, title: '3. Subcategory & Rooms / Spaces' },
+            { num: 1, title: '1. Search Location & Purpose' },
+            { num: 2, title: '2. Buy, Rent & Offers' },
+            { num: 3, title: '3. Building & Rooms' },
           ].map((s) => (
             <button
               key={s.num}
               type="button"
               onClick={() => setStep(s.num as 1 | 2 | 3)}
-              className={`flex items-center gap-1.5 font-medium transition-colors ${
+              className={`flex items-center gap-1.5 font-medium transition-colors whitespace-nowrap shrink-0 py-1 px-2 rounded-md ${
                 step === s.num
-                  ? 'text-teal-700 font-semibold'
+                  ? 'bg-white text-teal-800 font-semibold shadow-xs border border-slate-200'
                   : step > s.num
-                  ? 'text-emerald-700'
-                  : 'text-slate-400'
+                  ? 'text-emerald-700 font-medium'
+                  : 'text-slate-500 hover:text-slate-800'
               }`}
             >
               {step > s.num && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
@@ -151,86 +170,173 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
           ))}
         </div>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
-          {/* STEP 1: RESIDENTIAL VS COMMERCIAL */}
+        {/* Scrollable Body (fits cleanly on any device height) */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
+          {/* STEP 1: ZILLOW-EXACT SEARCH BAR FIRST + RESIDENTIAL VS COMMERCIAL */}
           {step === 1 && (
             <div className="space-y-5">
-              <div className="space-y-1">
-                <h2 className="text-xl font-bold text-slate-900">
-                  What kind of property are you looking for?
-                </h2>
-                <p className="text-sm text-slate-600">
-                  Start by selecting whether this property is for residential living or commercial business operations.
-                </p>
+              {/* Exact Zillow-style Search Bar First */}
+              <div className="p-4 sm:p-5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="space-y-1">
+                  <h2 className="text-lg sm:text-xl font-bold text-slate-900">
+                    Search an address, neighborhood, city, or builder
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-600">
+                    Type any city, building name, or developer below, or pick a quick city to jump straight in.
+                  </p>
+                </div>
+
+                <div className="relative flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-5 h-5 text-teal-700 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Enter an address, neighborhood, city, or construction brand..."
+                      className="w-full pl-11 pr-9 py-3.5 text-sm sm:text-base bg-white border-2 border-slate-300 focus:border-teal-700 rounded-xl focus:outline-none text-slate-900"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                        aria-label="Clear search"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleFinish}
+                    className="px-5 py-3.5 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-xl flex items-center justify-center gap-2 shrink-0 whitespace-nowrap min-h-[48px]"
+                  >
+                    <Search className="w-4 h-4" />
+                    <span>Search ({matchedListings.length})</span>
+                  </button>
+                </div>
+
+                {/* Live Autocomplete Matches */}
+                {instantSuggestions.length > 0 && (
+                  <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100 overflow-hidden">
+                    {instantSuggestions.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery(item.city);
+                        }}
+                        className="w-full px-3.5 py-2.5 text-left hover:bg-teal-50/50 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <MapPin className="w-4 h-4 text-teal-700 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-900 truncate">
+                              {item.buildingName} · {item.city}
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate">
+                              {item.streetAddress} · {item.developerName}
+                            </div>
+                          </div>
+                        </div>
+                        {item.discountPercent ? (
+                          <span className="text-[11px] font-semibold text-emerald-700 shrink-0">
+                            {item.discountPercent}% Offer
+                          </span>
+                        ) : null}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Quick City Buttons */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-medium text-slate-500">Popular Markets:</span>
+                  {POPULAR_CITIES.map((cityName) => (
+                    <button
+                      key={cityName}
+                      type="button"
+                      onClick={() => setSearchQuery(searchQuery === cityName ? '' : cityName)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                        searchQuery.toLowerCase() === cityName.toLowerCase()
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      {cityName}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <button
-                  type="button"
-                  onClick={() => handleSelectCategory('Residential')}
-                  className={`text-left p-5 rounded-xl border-2 transition-all hover:-translate-y-0.5 ${
-                    category === 'Residential'
-                      ? 'border-teal-700 bg-teal-50/40'
-                      : 'border-slate-200 bg-white hover:border-slate-300'
-                  }`}
-                >
-                  <div className="w-11 h-11 rounded-xl bg-teal-700 text-white flex items-center justify-center mb-4">
-                    <Home className="w-5 h-5" />
-                  </div>
-                  <div className="text-lg font-bold text-slate-900">Residential Purpose</div>
-                  <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
-                    Apartments, Luxury Flats, and Architectural Houses / Townhomes. Includes Living Rooms, Bedrooms, Guest Rooms, Study Rooms, Kids Play Rooms, Kitchens, Corridors &amp; Baths.
-                  </p>
-                  <div className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-teal-700">
-                    <span>Select Residential</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </div>
-                </button>
+              {/* Property Purpose Cards */}
+              <div className="space-y-2.5">
+                <div className="text-sm font-semibold text-slate-900">
+                  Choose Property Category (or continue to Buy / Rent)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectCategory('Residential')}
+                    className={`text-left p-4 rounded-xl border-2 transition-all ${
+                      category === 'Residential'
+                        ? 'border-teal-700 bg-teal-50/40'
+                        : 'border-slate-200 bg-white hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 mb-2">
+                      <div className="w-10 h-10 rounded-lg bg-teal-700 text-white flex items-center justify-center shrink-0">
+                        <Home className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="text-base font-bold text-slate-900">Residential Homes</div>
+                        <div className="text-xs text-slate-500">Apartments, Flats &amp; Houses</div>
+                      </div>
+                    </div>
+                    <div className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700">
+                      <span>Continue with Residential</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleSelectCategory('Business')}
+                    className={`text-left p-4 rounded-xl border-2 transition-all ${
+                      category === 'Business'
+                        ? 'border-teal-700 bg-teal-50/40'
+                        : 'border-slate-200 bg-white hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 mb-2">
+                      <div className="w-10 h-10 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0">
+                        <Building2 className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="text-base font-bold text-slate-900">Commercial &amp; Business</div>
+                        <div className="text-xs text-slate-500">Offices, Towers &amp; Showrooms</div>
+                      </div>
+                    </div>
+                    <div className="inline-flex items-center gap-1 text-xs font-semibold text-slate-900">
+                      <span>Continue with Commercial</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </div>
+                  </button>
+                </div>
 
                 <button
                   type="button"
-                  onClick={() => handleSelectCategory('Business')}
-                  className={`text-left p-5 rounded-xl border-2 transition-all hover:-translate-y-0.5 ${
-                    category === 'Business'
-                      ? 'border-teal-700 bg-teal-50/40'
-                      : 'border-slate-200 bg-white hover:border-slate-300'
-                  }`}
+                  onClick={() => handleSelectCategory('All')}
+                  className="text-xs font-medium text-teal-700 hover:underline pt-1"
                 >
-                  <div className="w-11 h-11 rounded-xl bg-slate-900 text-white flex items-center justify-center mb-4">
-                    <Building2 className="w-5 h-5" />
-                  </div>
-                  <div className="text-lg font-bold text-slate-900">
-                    Commercial &amp; Business Purpose
-                  </div>
-                  <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
-                    Office Suites, Commercial HQ Towers, and Retail / Showroom Hubs. Includes Conference Rooms, Meeting Rooms, Executive Cabins, Workstations, Server Rooms &amp; Receptions.
-                  </p>
-                  <div className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-slate-900">
-                    <span>Select Commercial</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </div>
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCategory('All');
-                    setSubtype('All');
-                    setMinSpaces({});
-                    setStep(2);
-                  }}
-                  className="text-xs font-medium text-slate-600 hover:text-slate-900 underline"
-                >
-                  Browse both Residential &amp; Commercial together
+                  Show both Residential &amp; Commercial together
                 </button>
               </div>
             </div>
           )}
 
-          {/* STEP 2: BUY OR RENT */}
+          {/* STEP 2: BUY OR RENT & DISCOUNTS */}
           {step === 2 && (
             <div className="space-y-5">
               <div className="space-y-1">
@@ -238,66 +344,80 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                   Are you looking to Buy or Rent?
                 </h2>
                 <p className="text-sm text-slate-600">
-                  Selected purpose:{' '}
+                  Selected:{' '}
                   <span className="font-semibold text-teal-700">
                     {category === 'Business'
                       ? 'Commercial / Business'
                       : category === 'Residential'
-                      ? 'Residential (Apartments, Flats & Houses)'
-                      : 'All Categories'}
+                      ? 'Residential Homes'
+                      : 'All Property Types'}
                   </span>
+                  {searchQuery ? ` · Location "${searchQuery}"` : ''}
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                 <button
                   type="button"
                   onClick={() => handleSelectDeal('buy')}
-                  className={`text-left p-5 rounded-xl border-2 transition-all ${
+                  className={`text-left p-4 rounded-xl border-2 transition-all min-h-[112px] ${
                     dealType === 'buy'
                       ? 'border-teal-700 bg-teal-50/40'
                       : 'border-slate-200 hover:border-slate-300'
                   }`}
                 >
-                  <ShoppingBag className="w-6 h-6 text-teal-700 mb-3" />
+                  <ShoppingBag className="w-6 h-6 text-teal-700 mb-2.5" />
                   <div className="text-base font-bold text-slate-900">Buy Property</div>
                   <p className="text-xs text-slate-600 mt-1">
-                    Full deed purchase, financing, mortgage &amp; escrow settlement.
+                    Full Payment, Installments, or Country Bank Loan plans.
                   </p>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => handleSelectDeal('rent')}
-                  className={`text-left p-5 rounded-xl border-2 transition-all ${
+                  className={`text-left p-4 rounded-xl border-2 transition-all min-h-[112px] ${
                     dealType === 'rent'
                       ? 'border-teal-700 bg-teal-50/40'
                       : 'border-slate-200 hover:border-slate-300'
                   }`}
                 >
-                  <KeyRound className="w-6 h-6 text-slate-900 mb-3" />
+                  <KeyRound className="w-6 h-6 text-slate-900 mb-2.5" />
                   <div className="text-base font-bold text-slate-900">Rent / Lease</div>
                   <p className="text-xs text-slate-600 mt-1">
-                    Monthly residential leases or commercial multi-year corporate terms.
+                    Monthly leases or corporate commercial terms.
                   </p>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => handleSelectDeal('all')}
-                  className={`text-left p-5 rounded-xl border-2 transition-all ${
+                  className={`text-left p-4 rounded-xl border-2 transition-all min-h-[112px] ${
                     dealType === 'all'
                       ? 'border-teal-700 bg-teal-50/40'
                       : 'border-slate-200 hover:border-slate-300'
                   }`}
                 >
-                  <Layers className="w-6 h-6 text-teal-700 mb-3" />
+                  <Layers className="w-6 h-6 text-teal-700 mb-2.5" />
                   <div className="text-base font-bold text-slate-900">Show Both</div>
                   <p className="text-xs text-slate-600 mt-1">
-                    Compare purchase pricing side-by-side with monthly lease options.
+                    Compare purchase &amp; rental pricing side-by-side.
                   </p>
                 </button>
               </div>
+
+              <label className="flex items-center gap-3 p-4 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={onlyDiscounts}
+                  onChange={(e) => setOnlyDiscounts(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                />
+                <div className="flex items-center gap-2 text-sm font-medium text-slate-900">
+                  <Tag className="w-4 h-4 text-teal-700" />
+                  <span>Only show properties with active Builder Discounts &amp; Offers</span>
+                </div>
+              </label>
             </div>
           )}
 
@@ -307,15 +427,11 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
               <div className="space-y-1">
                 <h2 className="text-xl font-bold text-slate-900">
                   {category === 'Business'
-                    ? 'Commercial Subcategory & Space Requirements'
-                    : 'Residential Subcategory & Room Requirements'}
+                    ? 'Commercial Space Requirements'
+                    : 'Building Type & Room Requirements'}
                 </h2>
                 <p className="text-sm text-slate-600">
-                  Narrow down by building style and exact minimum room / space counts for your{' '}
-                  <span className="font-semibold text-slate-900">
-                    {dealType === 'buy' ? 'Purchase' : dealType === 'rent' ? 'Rental' : 'Buy & Rent'}
-                  </span>{' '}
-                  search.
+                  Optional: refine by exact building style and minimum rooms.
                 </p>
               </div>
 
@@ -326,20 +442,20 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setSubtype('All')}
-                    className={`px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors ${
+                    className={`px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors min-h-[40px] ${
                       subtype === 'All'
                         ? 'bg-slate-900 text-white border-slate-900'
                         : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
                     }`}
                   >
-                    All {category === 'Business' ? 'Commercial' : category === 'Residential' ? 'Residential' : ''} Types
+                    All Types
                   </button>
                   {subtypeChoices.map((st) => (
                     <button
                       key={st}
                       type="button"
                       onClick={() => setSubtype(st)}
-                      className={`px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors ${
+                      className={`px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors min-h-[40px] ${
                         subtype === st
                           ? 'bg-teal-700 text-white border-teal-700'
                           : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
@@ -351,13 +467,13 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                 </div>
               </div>
 
-              {/* Room / Space Steppers tailored to Residential vs Commercial */}
+              {/* Room / Space Steppers */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
                   <div className="text-xs font-semibold text-slate-700">
                     {category === 'Business'
-                      ? 'Minimum Commercial Spaces (Conference, Meeting, Cabins, Server, Pantry...)'
-                      : 'Minimum Residential Rooms (Living, Bed, Guest, Study, Corridors, Kids Play...)'}
+                      ? 'Minimum Commercial Spaces'
+                      : 'Minimum Residential Rooms'}
                   </div>
                   {Object.keys(minSpaces).length > 0 && (
                     <button
@@ -396,18 +512,18 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                             type="button"
                             onClick={() => adjustSpaceCount(field.key, -stepSize, field.max)}
                             disabled={count === 0}
-                            className="w-6 h-6 rounded border border-slate-200 bg-white flex items-center justify-center text-slate-700 disabled:opacity-35 hover:bg-slate-50"
+                            className="w-7 h-7 rounded border border-slate-200 bg-white flex items-center justify-center text-slate-700 disabled:opacity-35 hover:bg-slate-50"
                             aria-label={`Decrease minimum ${field.label}`}
                           >
-                            <Minus className="w-3 h-3" />
+                            <Minus className="w-3.5 h-3.5" />
                           </button>
                           <button
                             type="button"
                             onClick={() => adjustSpaceCount(field.key, stepSize, field.max)}
-                            className="w-6 h-6 rounded border border-slate-200 bg-white flex items-center justify-center text-slate-700 hover:bg-slate-50"
+                            className="w-7 h-7 rounded border border-slate-200 bg-white flex items-center justify-center text-slate-700 hover:bg-slate-50"
                             aria-label={`Increase minimum ${field.label}`}
                           >
-                            <Plus className="w-3 h-3" />
+                            <Plus className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </div>
@@ -418,7 +534,7 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
             </div>
           )}
 
-          {/* Non-intrusive WhatsApp Group & Email Opt-In Invitation */}
+          {/* WhatsApp Group & Email Opt-In Strip */}
           <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0 mt-0.5">
@@ -426,10 +542,10 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
               </div>
               <div>
                 <div className="text-xs font-semibold text-slate-900">
-                  Join the living.com Official WhatsApp Group &amp; Email Alerts
+                  Official WhatsApp Group &amp; Email Deal Alerts
                 </div>
                 <p className="text-[11px] text-slate-600">
-                  Get instant alerts, construction updates, and tick permission if you want newsletters &amp; builder promotions.
+                  Receive instant builder discount alerts and launch offers.
                 </p>
               </div>
             </div>
@@ -439,7 +555,7 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                 onClose();
                 onOpenCommunityOptIn();
               }}
-              className="px-3 py-1.5 text-xs font-semibold text-teal-800 bg-white border border-teal-300 hover:bg-teal-50 rounded-lg flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+              className="px-3 py-2 text-xs font-semibold text-teal-800 bg-white border border-teal-300 hover:bg-teal-50 rounded-lg flex items-center gap-1.5 shrink-0 whitespace-nowrap"
             >
               <Mail className="w-3.5 h-3.5" />
               <span>Join WhatsApp &amp; Email</span>
@@ -447,14 +563,14 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
           </div>
         </div>
 
-        {/* Footer Actions */}
-        <div className="px-6 py-4 border-t border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3">
+        {/* Sticky Footer Actions */}
+        <div className="px-4 sm:px-6 py-3.5 border-t border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2">
             {step > 1 && (
               <button
                 type="button"
                 onClick={() => setStep((s) => (s === 3 ? 2 : 1))}
-                className="px-3.5 py-2 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 flex items-center gap-1.5"
+                className="px-3.5 py-2 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 flex items-center gap-1.5 min-h-[40px]"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Back</span>
@@ -471,14 +587,14 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                 <button
                   type="button"
                   onClick={handleFinish}
-                  className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50"
+                  className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 min-h-[40px]"
                 >
                   Apply Now
                 </button>
                 <button
                   type="button"
                   onClick={() => setStep((s) => (s === 1 ? 2 : 3))}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg flex items-center gap-1.5"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg flex items-center gap-1.5 min-h-[40px]"
                 >
                   <span>Next Step</span>
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -488,7 +604,7 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
               <button
                 type="button"
                 onClick={handleFinish}
-                className="px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg flex items-center gap-1.5"
+                className="px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg flex items-center gap-1.5 min-h-[40px]"
               >
                 <Sparkles className="w-4 h-4" />
                 <span>View {matchedListings.length} Matching Properties</span>

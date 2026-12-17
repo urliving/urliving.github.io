@@ -100,7 +100,9 @@ service cloud.firestore {
           'city', 'neighborhood', 'streetAddress', 'lat', 'lng', 'heroImage', 'panoramaImage',
           'reelDurationSeconds', 'reelVideoUrl', 'reelDescription', 'facilities',
           'soldCount', 'rentedCount', 'pastHistory', 'likesCount', 'commentsCount',
-          'ratingAvg', 'ratingCount', 'isPublished', 'spaceSpecs', 'createdAt', 'updatedAt'
+          'ratingAvg', 'ratingCount', 'isPublished', 'spaceSpecs',
+          'discountPercent', 'offerHeadline', 'isPromotedAd', 'adTier',
+          'walkScore', 'transitScore', 'schoolRating', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.developerId)
         && data.developerName is string && data.developerName.size() >= 2 && data.developerName.size() <= 120
@@ -143,6 +145,13 @@ service cloud.firestore {
         && data.ratingCount is int && data.ratingCount >= 0
         && data.isPublished is bool
         && (!('spaceSpecs' in data) || data.spaceSpecs is map)
+        && (!('discountPercent' in data) || (data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 75))
+        && (!('offerHeadline' in data) || (data.offerHeadline is string && data.offerHeadline.size() <= 160))
+        && (!('isPromotedAd' in data) || data.isPromotedAd is bool)
+        && (!('adTier' in data) || data.adTier in ['Spotlight Reel Ad', 'Featured Map & Feed Boost', 'Global Campaign Takeover'])
+        && (!('walkScore' in data) || (data.walkScore is int && data.walkScore >= 0 && data.walkScore <= 100))
+        && (!('transitScore' in data) || (data.transitScore is int && data.transitScore >= 0 && data.transitScore <= 100))
+        && (!('schoolRating' in data) || (data.schoolRating is number && data.schoolRating >= 0 && data.schoolRating <= 10))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -185,20 +194,29 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'buyerId', 'listingId', 'listingTitle', 'developerName', 'transactionType',
-          'paymentPlatform', 'paymentStage', 'financingMode', 'amount', 'currency',
-          'referenceCode', 'status', 'createdAt', 'updatedAt'
+          'purchasePlan', 'countryCode', 'paymentPlatform', 'paymentStage', 'financingMode',
+          'amount', 'currency', 'referenceCode', 'bankDispatchRef', 'govDispatchRef',
+          'brokerFeeAmount', 'negotiatedDiscountPct', 'recipientParty', 'status',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.buyerId)
         && isValidId(data.listingId)
         && data.listingTitle is string && data.listingTitle.size() >= 2 && data.listingTitle.size() <= 160
         && data.developerName is string && data.developerName.size() >= 2 && data.developerName.size() <= 120
-        && data.transactionType in ['purchase', 'rent']
+        && data.transactionType in ['purchase', 'rent', 'ad']
+        && (!('purchasePlan' in data) || data.purchasePlan in ['Full Payment', 'Installment', 'Loan'])
+        && (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 8))
         && data.paymentPlatform in ['Stripe', 'Wire / ACH', 'Wise', 'PayPal', 'Revolut', 'Apple Pay', 'USDC Escrow']
-        && data.paymentStage in ['Earnest Deposit', 'Down Payment', 'Security Deposit + 1st Month', 'Closing Settlement', 'Monthly Rent']
+        && data.paymentStage in ['Earnest Deposit', 'Down Payment', 'Security Deposit + 1st Month', 'Closing Settlement', 'Monthly Rent', 'Installment Milestone', 'Broker Fixed Fee Settlement', 'Reel Ad Placement']
         && data.financingMode in ['Cash', 'Mortgage', 'Developer Installment', 'Monthly Lease']
         && data.amount is number && data.amount > 0 && data.amount <= 500000000
         && data.currency is string && data.currency.size() <= 8
         && data.referenceCode is string && data.referenceCode.size() >= 4 && data.referenceCode.size() <= 64
+        && (!('bankDispatchRef' in data) || (data.bankDispatchRef is string && data.bankDispatchRef.size() <= 80))
+        && (!('govDispatchRef' in data) || (data.govDispatchRef is string && data.govDispatchRef.size() <= 80))
+        && (!('brokerFeeAmount' in data) || (data.brokerFeeAmount is number && data.brokerFeeAmount >= 0))
+        && (!('negotiatedDiscountPct' in data) || (data.negotiatedDiscountPct is number && data.negotiatedDiscountPct >= 0 && data.negotiatedDiscountPct <= 50))
+        && (!('recipientParty' in data) || (data.recipientParty is string && data.recipientParty.size() <= 140))
         && data.status in ['Initiated', 'Escrow Locked', 'Underwriting', 'Cleared', 'Completed']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -415,6 +433,60 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPaidReelAd(data) {
+      return data.keys().hasAll([
+          'advertiserId', 'advertiserName', 'listingId', 'listingTitle', 'developerName',
+          'adTier', 'durationDays', 'priceUsd', 'offerHeadline', 'paymentPlatform',
+          'referenceCode', 'status', 'estimatedReach', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'advertiserId', 'advertiserName', 'listingId', 'listingTitle', 'developerName',
+          'adTier', 'durationDays', 'priceUsd', 'offerHeadline', 'paymentPlatform',
+          'referenceCode', 'status', 'estimatedReach', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.advertiserId)
+        && data.advertiserName is string && data.advertiserName.size() >= 1 && data.advertiserName.size() <= 100
+        && isValidId(data.listingId)
+        && data.listingTitle is string && data.listingTitle.size() >= 2 && data.listingTitle.size() <= 160
+        && data.developerName is string && data.developerName.size() >= 2 && data.developerName.size() <= 120
+        && data.adTier in ['Spotlight Reel Ad', 'Featured Map & Feed Boost', 'Global Campaign Takeover']
+        && data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 365
+        && data.priceUsd is number && data.priceUsd > 0 && data.priceUsd <= 100000
+        && data.offerHeadline is string && data.offerHeadline.size() <= 160
+        && data.paymentPlatform in ['Stripe', 'Wire / ACH', 'Wise', 'PayPal', 'Revolut', 'Apple Pay', 'USDC Escrow']
+        && data.referenceCode is string && data.referenceCode.size() >= 4 && data.referenceCode.size() <= 64
+        && data.status in ['Paid & Active', 'Paused']
+        && data.estimatedReach is int && data.estimatedReach >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBrokerBargain(data) {
+      return data.keys().hasAll([
+          'buyerId', 'listingId', 'listingTitle', 'brokerName', 'originalPriceUsd',
+          'negotiatedDiscountPct', 'discountedPriceUsd', 'fixedFeeRate', 'fixedBrokerFeeUsd',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'buyerId', 'listingId', 'listingTitle', 'brokerName', 'originalPriceUsd',
+          'negotiatedDiscountPct', 'discountedPriceUsd', 'fixedFeeRate', 'fixedBrokerFeeUsd',
+          'status', 'paymentReference', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.buyerId)
+        && isValidId(data.listingId)
+        && data.listingTitle is string && data.listingTitle.size() >= 2 && data.listingTitle.size() <= 160
+        && data.brokerName is string && data.brokerName.size() >= 2 && data.brokerName.size() <= 100
+        && data.originalPriceUsd is number && data.originalPriceUsd >= 0
+        && data.negotiatedDiscountPct is number && data.negotiatedDiscountPct >= 0 && data.negotiatedDiscountPct <= 40
+        && data.discountedPriceUsd is number && data.discountedPriceUsd >= 0
+        && data.fixedFeeRate is number && data.fixedFeeRate == 0.015
+        && data.fixedBrokerFeeUsd is number && data.fixedBrokerFeeUsd >= 0
+        && data.status in ['Bargaining', 'Discount Locked', 'Fee Paid']
+        && (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 80))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. Users (Strict PII Isolation)
@@ -495,7 +567,7 @@ service cloud.firestore {
           (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'status', 'price', 'monthlyRent', 'zestimate', 'rentZestimate', 'hoaMonthly',
             'reelDescription', 'facilities', 'soldCount', 'rentedCount', 'pastHistory',
-            'isPublished', 'updatedAt'
+            'isPublished', 'discountPercent', 'offerHeadline', 'isPromotedAd', 'adTier', 'updatedAt'
           ])) ||
           // Tier 2: Engagement counters synced atomically with subcollection write
           (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])) ||
@@ -790,6 +862,58 @@ service cloud.firestore {
           (existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
             'fullName', 'email', 'whatsappNumber', 'preferredCategory',
             'whatsappGroupOptIn', 'newsletterOptIn', 'adsOptIn', 'updatedAt'
+          ]))
+        );
+      allow delete: if isAdmin();
+    }
+
+    // 12. Paid 360° Reel Advertisements
+    match /paidReelAds/{adId} {
+      allow get: if isValidId(adId) && (existing().status == 'Paid & Active' || (isSignedIn() && existing().advertiserId == request.auth.uid) || isAdmin());
+      allow list: if resource.data.status == 'Paid & Active' || (isSignedIn() && resource.data.advertiserId == request.auth.uid) || isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(adId)
+        && isValidPaidReelAd(incoming())
+        && incoming().advertiserId == request.auth.uid
+        && exists(/databases/$(database)/documents/listings/$(incoming().listingId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(adId)
+        && isValidPaidReelAd(incoming())
+        && incoming().advertiserId == existing().advertiserId
+        && incoming().listingId == existing().listingId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().advertiserId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'offerHeadline', 'updatedAt']))
+        );
+      allow delete: if isAdmin() || (isVerifiedUser() && existing().advertiserId == request.auth.uid);
+    }
+
+    // 13. Human Broker Bargain Engagements (Globally Fixed 1.5% Fee)
+    match /brokerBargains/{bargainId} {
+      allow get: if isValidId(bargainId) && isSignedIn() && (existing().buyerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.buyerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(bargainId)
+        && isValidBrokerBargain(incoming())
+        && incoming().buyerId == request.auth.uid
+        && exists(/databases/$(database)/documents/listings/$(incoming().listingId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(bargainId)
+        && isValidBrokerBargain(incoming())
+        && incoming().buyerId == existing().buyerId
+        && incoming().listingId == existing().listingId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().buyerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'negotiatedDiscountPct', 'discountedPriceUsd', 'fixedBrokerFeeUsd', 'status', 'paymentReference', 'updatedAt'
           ]))
         );
       allow delete: if isAdmin();

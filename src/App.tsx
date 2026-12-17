@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { SEED_DEVELOPERS, SEED_LISTINGS } from './data/marketplaceCatalog';
+import { rankMarketplaceListings } from './data/countryPurchaseRules';
 import { auth, signInWithGoogle, signOutUser, testConnection } from './lib/firebase';
 import {
   addReelComment,
@@ -10,6 +11,8 @@ import {
   createCustomizationRequest,
   createLegalDocument,
   createManagementTicket,
+  createOrUpdateBrokerBargain,
+  createPaidReelAd,
   createSiteVisit,
   createTransaction,
   fetchActiveDevelopers,
@@ -23,12 +26,14 @@ import {
   saveSoftCopyEligibilityResult,
   sendNegotiationMessage,
   submitReelReview,
+  subscribeBrokerBargains,
   subscribeCustomizationRequests,
   subscribeEligibilityChecks,
   subscribeLegalDocuments,
   subscribeManagementTickets,
   subscribeMarketingSubscription,
   subscribeNegotiations,
+  subscribePaidReelAds,
   subscribeSiteVisits,
   subscribeThreadMessages,
   subscribeTransactions,
@@ -41,6 +46,7 @@ import {
 } from './services/firestoreService';
 import { requestAiRobotBrokerReply } from './services/aiService';
 import {
+  BrokerBargainRecord,
   CustomizationRequestRecord,
   Developer,
   EligibilityCheckRecord,
@@ -50,6 +56,7 @@ import {
   MarketingSubscriptionRecord,
   NegotiationMessage,
   NegotiationThread,
+  PaidReelAdRecord,
   ReelComment,
   ReelReview,
   SiteVisitRecord,
@@ -62,11 +69,14 @@ import {
   matchesMarketplaceFilters,
 } from './utils/spaceFilters';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { ZillowSearchHero } from './components/ZillowSearchHero';
+import { RankedPropertyGrid } from './components/RankedPropertyGrid';
 import { ReelsFeedView } from './components/ReelsFeedView';
 import { ExploreMapView } from './components/ExploreMapView';
 import { DevelopersDirectoryView } from './components/DevelopersDirectoryView';
 import { TransactionsAndLegalView } from './components/TransactionsAndLegalView';
 import { ZillowDashboardsView } from './components/ZillowDashboardsView';
+import { ZillowStyleFooter } from './components/ZillowStyleFooter';
 import { SiteVisitModal } from './components/SiteVisitModal';
 import { NegotiationChatDrawer } from './components/NegotiationChatDrawer';
 import { CustomerCareChatDrawer } from './components/CustomerCareChatDrawer';
@@ -77,12 +87,25 @@ import {
   loadLocalCommunitySubscription,
 } from './components/CommunityOptInModal';
 import { LivingLogo } from './components/LivingLogo';
-import { BellRing, Compass, Headphones, MessageCircle, X } from 'lucide-react';
+import { GlobalLocaleBar } from './components/GlobalLocaleBar';
+import { LocaleProvider, useLocale } from './contexts/LocaleContext';
+import {
+  BellRing,
+  Compass,
+  Headphones,
+  LayoutGrid,
+  Map as MapIcon,
+  MessageCircle,
+  X,
+} from 'lucide-react';
 
-type MainSection = 'reels' | 'map' | 'developers' | 'transactions' | 'dashboard';
+type MainSection = 'discover' | 'buy' | 'builders' | 'myhome';
+type DiscoverMode = 'ranked' | 'map';
 
-export default function App() {
-  const [section, setSection] = useState<MainSection>('reels');
+function MarketplaceShell() {
+  useLocale();
+  const [section, setSection] = useState<MainSection>('discover');
+  const [discoverMode, setDiscoverMode] = useState<DiscoverMode>('ranked');
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
@@ -90,10 +113,13 @@ export default function App() {
 
   const [developers, setDevelopers] = useState<Developer[]>(SEED_DEVELOPERS);
   const [listings, setListings] = useState<Listing[]>(SEED_LISTINGS);
+  const [paidReelAds, setPaidReelAds] = useState<PaidReelAdRecord[]>([]);
+  const [brokerBargains, setBrokerBargains] = useState<BrokerBargainRecord[]>([]);
   const [selectedListingId, setSelectedListingId] = useState<string>(SEED_LISTINGS[0].id);
   const [selectedDeveloperFilter, setSelectedDeveloperFilter] = useState<string | null>(null);
   const [openUploadStudio, setOpenUploadStudio] = useState(false);
   const [filters, setFilters] = useState<MarketplaceFilterState>(DEFAULT_MARKETPLACE_FILTERS);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
 
   // Social & Reviews per active reel
   const [likedMap, setLikedMap] = useState<Record<string, boolean>>({});
@@ -114,13 +140,7 @@ export default function App() {
     useState<MarketingSubscriptionRecord | null>(() => loadLocalCommunitySubscription());
 
   // Modals & Drawers
-  const [guidedModalOpen, setGuidedModalOpen] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem('living_guided_seen') !== '1';
-    } catch {
-      return true;
-    }
-  });
+  const [guidedModalOpen, setGuidedModalOpen] = useState<boolean>(false);
   const [customizeModalListing, setCustomizeModalListing] = useState<Listing | null>(null);
   const [communityModalOpen, setCommunityModalOpen] = useState(false);
   const [communityBannerDismissed, setCommunityBannerDismissed] = useState(false);
@@ -131,16 +151,58 @@ export default function App() {
   const [brokerError, setBrokerError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
+  const reelTheaterRef = useRef<HTMLDivElement | null>(null);
+  const discoverResultsRef = useRef<HTMLDivElement | null>(null);
+
+  // Merge active paid 360° reel ads into listings and rank globally (Discounts 1st -> High-Selling/Promoted 2nd)
+  const effectiveListings = useMemo(() => {
+    const adByListingId: Record<string, PaidReelAdRecord> = {};
+    paidReelAds.forEach((ad) => {
+      if (ad.status === 'Paid & Active' && !adByListingId[ad.listingId]) {
+        adByListingId[ad.listingId] = ad;
+      }
+    });
+
+    const enriched = listings.map((l) => {
+      const ad = adByListingId[l.id];
+      if (!ad) return l;
+      return {
+        ...l,
+        isPromotedAd: true,
+        adTier: ad.adTier,
+        offerHeadline: l.offerHeadline || ad.offerHeadline,
+      };
+    });
+
+    return rankMarketplaceListings(enriched);
+  }, [listings, paidReelAds]);
+
+  const filteredRankedListings = useMemo(
+    () => effectiveListings.filter((item) => matchesMarketplaceFilters(item, filters)),
+    [effectiveListings, filters]
+  );
+
   const selectedListing =
-    listings.find((l) => l.id === selectedListingId) || listings[0] || SEED_LISTINGS[0];
+    effectiveListings.find((l) => l.id === selectedListingId) ||
+    filteredRankedListings[0] ||
+    effectiveListings[0] ||
+    SEED_LISTINGS[0];
 
   const handleApplyMarketplaceFilters = (nextFilters: MarketplaceFilterState) => {
     setFilters(nextFilters);
     const currentStillMatches = matchesMarketplaceFilters(selectedListing, nextFilters);
     if (!currentStillMatches) {
-      const firstMatch = listings.find((l) => matchesMarketplaceFilters(l, nextFilters));
+      const firstMatch = effectiveListings.find((l) => matchesMarketplaceFilters(l, nextFilters));
       if (firstMatch) setSelectedListingId(firstMatch.id);
     }
+  };
+
+  const handleToggleCompare = (listingId: string) => {
+    setCompareIds((prev) => {
+      if (prev.includes(listingId)) return prev.filter((id) => id !== listingId);
+      if (prev.length >= 3) return [...prev.slice(1), listingId];
+      return [...prev, listingId];
+    });
   };
 
   const closeGuidedModal = () => {
@@ -186,13 +248,15 @@ export default function App() {
         setThreadMessages([]);
         setTickets([]);
         setCustomizationRequests([]);
+        setBrokerBargains([]);
       }
     });
     return unsub;
   }, []);
 
-  // Load any additional published builders/listings from Firestore
+  // Subscribe to public Paid 360° Reel Ads & load published builders/listings
   useEffect(() => {
+    const unsubAds = subscribePaidReelAds(setPaidReelAds);
     let active = true;
     const loadCatalog = async () => {
       try {
@@ -233,6 +297,7 @@ export default function App() {
     void loadCatalog();
     return () => {
       active = false;
+      unsubAds();
     };
   }, [user?.uid]);
 
@@ -247,6 +312,7 @@ export default function App() {
     const unsubNeg = subscribeNegotiations(uid, setNegotiations);
     const unsubTickets = subscribeManagementTickets(uid, setTickets);
     const unsubCustomizations = subscribeCustomizationRequests(uid, setCustomizationRequests);
+    const unsubBargains = subscribeBrokerBargains(uid, setBrokerBargains);
     const unsubMarketing = subscribeMarketingSubscription(uid, (fsSub) => {
       if (fsSub) setMarketingSubscription(fsSub);
     });
@@ -258,6 +324,7 @@ export default function App() {
       unsubNeg();
       unsubTickets();
       unsubCustomizations();
+      unsubBargains();
       unsubMarketing();
     };
   }, [authReady, user?.uid]);
@@ -331,7 +398,6 @@ export default function App() {
     try {
       await toggleReelLike(listing, currentlyLiked);
     } catch {
-      // rollback on failure
       setLikedMap((prev) => ({ ...prev, [listing.id]: currentlyLiked }));
     }
   };
@@ -371,7 +437,8 @@ export default function App() {
     }
     setListings((prev) => [newListing, ...prev]);
     setSelectedListingId(newListing.id);
-    setSection('reels');
+    setSection('discover');
+    setDiscoverMode('ranked');
   };
 
   const handleOpenNegotiation = async (listing: Listing) => {
@@ -385,6 +452,21 @@ export default function App() {
       representativeType: 'Freelance Broker',
       representativeName:
         listing.freelanceBrokerName || 'Marcus Sterling (AI Robot Freelance Broker)',
+    });
+    setActiveThreadId(threadId);
+    setChatOpen(true);
+  };
+
+  const handleEscalateToBuilderAgent = async (listing: Listing, note: string) => {
+    const agentName = listing.companyAgentName || `${listing.developerName} Direct Specialist`;
+    const threadId = await handoverThreadToCompanyAgent({
+      listing,
+      companyAgentName: agentName,
+      brokerName: listing.freelanceBrokerName || 'AI Robot Agent',
+      scheduledDate: new Date().toISOString().slice(0, 10),
+      scheduledTime: 'Immediate Escalation',
+      visitMode: 'Live 360 Guided Tour',
+      govCertificateId: note,
     });
     setActiveThreadId(threadId);
     setChatOpen(true);
@@ -410,7 +492,7 @@ export default function App() {
 
     if (!thread || !isAiRobotBrokerActive) return;
 
-    const listingForThread = listings.find((l) => l.id === thread.listingId);
+    const listingForThread = effectiveListings.find((l) => l.id === thread.listingId);
     const elig = eligibilityChecks.find((c) => c.listingId === thread.listingId);
     const eligStatusText = elig
       ? `Soft-Copy: ${elig.softCopyStatus}, Gov Double Verify: ${elig.govVerificationStatus}`
@@ -442,11 +524,11 @@ export default function App() {
         text: `${brokerReply.replyText} Next step: ${brokerReply.recommendedAction}`,
         messageType: 'text',
         senderRole: 'broker',
-        senderNameOverride: `${thread.representativeName} (AI Robot Broker)`,
+        senderNameOverride: `${thread.representativeName} (AI Robot Agent)`,
       });
     } catch (err) {
       setBrokerError(
-        err instanceof Error ? err.message : 'AI Robot Freelance Broker failed to respond.'
+        err instanceof Error ? err.message : 'AI Robot Agent failed to respond.'
       );
     } finally {
       setBrokerReplying(false);
@@ -484,10 +566,19 @@ export default function App() {
     }
   };
 
+  const jumpToReelPlayer = (listing: Listing) => {
+    setSelectedListingId(listing.id);
+    setSection('discover');
+    setDiscoverMode('ranked');
+    setTimeout(() => {
+      reelTheaterRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
+
   return (
     <ErrorBoundary>
       <div className="min-h-screen bg-white text-slate-900 flex flex-col">
-        {/* Google Maps Demo Quota Banner (Case A) */}
+        {/* Google Maps Demo Quota Banner */}
         {mapsQuotaExceeded && (
           <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
             <span>
@@ -505,85 +596,54 @@ export default function App() {
           </div>
         )}
 
-        {/* Strict 3-Zone Top Bar Contract */}
+        {/* Strict 3-Zone Top Bar Contract (4 concise high-clarity pages) */}
         <header className="bg-white border-b border-slate-200 sticky top-0 z-40">
           <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-            {/* Zone 1: Single-element Brand wordmark */}
+            {/* Zone 1: Brand Wordmark */}
             <button
               type="button"
-              onClick={() => setSection('reels')}
+              onClick={() => {
+                setSection('discover');
+                setDiscoverMode('ranked');
+              }}
               className="whitespace-nowrap shrink-0"
               aria-label="living.com home"
             >
               <LivingLogo />
             </button>
 
-            {/* Zone 2: 5 concise single-line nav links */}
-            <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
-              <button
-                type="button"
-                onClick={() => setSection('reels')}
-                className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
-                  section === 'reels'
-                    ? 'text-teal-700 border-teal-700'
-                    : 'border-transparent hover:text-slate-900'
-                }`}
-              >
-                360 Reels
-              </button>
-              <button
-                type="button"
-                onClick={() => setSection('map')}
-                className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
-                  section === 'map'
-                    ? 'text-teal-700 border-teal-700'
-                    : 'border-transparent hover:text-slate-900'
-                }`}
-              >
-                Explore Map
-              </button>
-              <button
-                type="button"
-                onClick={() => setSection('developers')}
-                className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
-                  section === 'developers'
-                    ? 'text-teal-700 border-teal-700'
-                    : 'border-transparent hover:text-slate-900'
-                }`}
-              >
-                Developers
-              </button>
-              <button
-                type="button"
-                onClick={() => setSection('transactions')}
-                className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
-                  section === 'transactions'
-                    ? 'text-teal-700 border-teal-700'
-                    : 'border-transparent hover:text-slate-900'
-                }`}
-              >
-                Transactions
-              </button>
-              <button
-                type="button"
-                onClick={() => setSection('dashboard')}
-                className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
-                  section === 'dashboard'
-                    ? 'text-teal-700 border-teal-700'
-                    : 'border-transparent hover:text-slate-900'
-                }`}
-              >
-                Dashboard
-              </button>
+            {/* Zone 2: 4 Clean Navigation Links */}
+            <nav className="hidden md:flex items-center gap-7 text-sm font-semibold text-slate-600">
+              {(
+                [
+                  { id: 'discover', label: 'Discover' },
+                  { id: 'buy', label: 'Buy & Close' },
+                  { id: 'builders', label: 'Builders & Ads' },
+                  { id: 'myhome', label: 'My Home' },
+                ] as { id: MainSection; label: string }[]
+              ).map((navItem) => (
+                <button
+                  key={navItem.id}
+                  type="button"
+                  onClick={() => setSection(navItem.id)}
+                  className={`whitespace-nowrap shrink-0 py-1.5 border-b-2 transition-colors ${
+                    section === navItem.id
+                      ? 'text-teal-700 border-teal-700'
+                      : 'border-transparent hover:text-slate-900'
+                  }`}
+                >
+                  {navItem.label}
+                </button>
+              ))}
             </nav>
 
-            {/* Zone 3: 1 primary action */}
+            {/* Zone 3: Single Primary Account Action */}
             <div className="shrink-0">
               {user ? (
                 <button
                   type="button"
                   onClick={() => void signOutUser()}
-                  className="px-4 py-2 text-xs font-medium text-slate-900 border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                  className="px-4 py-2 text-xs font-semibold text-slate-900 border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 min-h-[38px]"
                   title={`Signed in as ${user.email || user.displayName}`}
                 >
                   {user.displayName?.split(' ')[0] || 'Account'} · Sign Out
@@ -592,7 +652,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => void handleSignIn()}
-                  className="px-4 py-2 text-xs font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-teal-700 rounded-lg hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0 min-h-[38px]"
                 >
                   Sign In
                 </button>
@@ -600,23 +660,22 @@ export default function App() {
             </div>
           </div>
 
-          {/* Mobile navigation strip (compact, under 15% viewport height) */}
-          <div className="md:hidden border-t border-slate-100 px-4 py-2 flex items-center gap-4 overflow-x-auto text-xs font-medium text-slate-600">
+          {/* Compact Mobile Navigation Bar */}
+          <div className="md:hidden border-t border-slate-100 px-4 py-2 flex items-center gap-5 overflow-x-auto text-xs font-semibold text-slate-600">
             {(
               [
-                ['reels', '360 Reels'],
-                ['map', 'Explore Map'],
-                ['developers', 'Developers'],
-                ['transactions', 'Transactions'],
-                ['dashboard', 'Dashboard'],
+                ['discover', 'Discover'],
+                ['buy', 'Buy & Close'],
+                ['builders', 'Builders & Ads'],
+                ['myhome', 'My Home'],
               ] as [MainSection, string][]
             ).map(([id, label]) => (
               <button
                 key={id}
                 type="button"
                 onClick={() => setSection(id)}
-                className={`whitespace-nowrap shrink-0 ${
-                  section === id ? 'text-teal-700 font-semibold' : 'text-slate-600'
+                className={`whitespace-nowrap shrink-0 py-1 ${
+                  section === id ? 'text-teal-700 font-bold' : 'text-slate-600'
                 }`}
               >
                 {label}
@@ -624,6 +683,8 @@ export default function App() {
             ))}
           </div>
         </header>
+
+        <GlobalLocaleBar />
 
         {authNotice && (
           <div className="max-w-[1440px] mx-auto w-full px-4 sm:px-6 pt-3">
@@ -634,32 +695,32 @@ export default function App() {
         )}
 
         {/* Main Workspace Content */}
-        <main className="flex-1 max-w-[1440px] mx-auto w-full px-4 sm:px-6 py-6 space-y-5">
-          {/* Browsing Invite Strip for Official WhatsApp Group & Email Newsletter/Ads Permission */}
+        <main className="flex-1 max-w-[1440px] mx-auto w-full px-4 sm:px-6 py-6 space-y-6">
+          {/* WhatsApp Group & Email Alerts Strip */}
           {!marketingSubscription && !communityBannerDismissed && (
-            <div className="bg-teal-50/70 border border-teal-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start sm:items-center gap-2.5 text-xs text-slate-800">
                 <BellRing className="w-4 h-4 text-teal-700 shrink-0 mt-0.5 sm:mt-0" />
                 <span>
-                  <span className="font-semibold text-slate-900">living.com WhatsApp Group &amp; Email Club:</span>{' '}
-                  All notifications and promotions go to our official WhatsApp group &amp; email. Join and tick permission if you want newsletters &amp; builder offers.
+                  <span className="font-semibold text-slate-900">living.com WhatsApp &amp; Email Club:</span>{' '}
+                  Join for instant discounted property launches and verified 360° builder offers.
                 </span>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => setGuidedModalOpen(true)}
-                  className="px-3 py-1.5 text-xs font-semibold text-slate-800 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg flex items-center gap-1"
+                  className="px-3 py-1.5 text-xs font-semibold text-slate-800 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg flex items-center gap-1"
                 >
                   <Compass className="w-3.5 h-3.5 text-teal-700" />
-                  <span>Guided Finder</span>
+                  <span>Guided Search</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setCommunityModalOpen(true)}
                   className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
                 >
-                  Join WhatsApp &amp; Email
+                  Join Club
                 </button>
                 <button
                   type="button"
@@ -673,87 +734,154 @@ export default function App() {
             </div>
           )}
 
-          {section === 'reels' && (
-            <ReelsFeedView
-              listings={listings}
-              selectedListing={selectedListing}
-              onSelectListing={(l) => setSelectedListingId(l.id)}
-              filters={filters}
-              onChangeFilters={handleApplyMarketplaceFilters}
-              onOpenGuidedFinder={() => setGuidedModalOpen(true)}
-              onOpenCommunityOptIn={() => setCommunityModalOpen(true)}
-              likedListingIds={likedMap}
-              savedListingIds={userProfile?.savedListingIds || []}
-              onToggleLike={(l) => void handleToggleLike(l)}
-              onToggleSave={(l) => void handleToggleSave(l)}
-              comments={comments}
-              reviews={reviews}
-              onSubmitComment={handleSubmitComment}
-              onSubmitReview={handleSubmitReview}
-              onOpenSiteVisit={(l) => setVisitModalListing(l)}
-              onOpenNegotiation={(l) => void handleOpenNegotiation(l)}
-              onCustomizeListing={(l) => setCustomizeModalListing(l)}
-              onStartFinancing={(l) => {
-                setSelectedListingId(l.id);
-                setSection('transactions');
-              }}
-              onViewOnMap={(l) => {
-                setSelectedListingId(l.id);
-                setSection('map');
-              }}
-              onSelectDeveloper={(devId) => {
-                setSelectedDeveloperFilter(devId);
-                setSection('developers');
-              }}
-              isAuthenticated={Boolean(user)}
-              onRequestSignIn={() => void handleSignIn()}
-            />
+          {/* PAGE 1: DISCOVER (Zillow Search Hero + Ranked Deals Grid + 360° Theater / Split Map) */}
+          {section === 'discover' && (
+            <div className="space-y-6">
+              <ZillowSearchHero
+                listings={effectiveListings}
+                filters={filters}
+                totalMatching={filteredRankedListings.length}
+                onChangeFilters={handleApplyMarketplaceFilters}
+                onSelectListingAndScroll={(l) => jumpToReelPlayer(l)}
+                onOpenGuidedWizard={() => setGuidedModalOpen(true)}
+                onSwitchToMap={() => {
+                  setDiscoverMode('map');
+                  discoverResultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+                onJumpToStep={(target) => {
+                  if (target === 'buy') setSection('buy');
+                  else if (target === 'ads') setSection('builders');
+                  else discoverResultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+              />
+
+              {/* Clean View Toggle: Ranked Deals & 360° Tour vs Split Map & List */}
+              <div
+                ref={discoverResultsRef}
+                className="flex flex-wrap items-center justify-between gap-3 pt-1"
+              >
+                <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setDiscoverMode('ranked')}
+                    className={`px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors flex items-center gap-2 min-h-[40px] ${
+                      discoverMode === 'ranked'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <LayoutGrid className="w-4 h-4 text-teal-700" />
+                    <span>Ranked Offers &amp; 360° Tour ({filteredRankedListings.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDiscoverMode('map')}
+                    className={`px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors flex items-center gap-2 min-h-[40px] ${
+                      discoverMode === 'map'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <MapIcon className="w-4 h-4 text-teal-700" />
+                    <span>Zillow Split Map &amp; List</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setGuidedModalOpen(true)}
+                  className="px-3.5 py-2 text-xs font-semibold text-teal-800 bg-teal-50 border border-teal-200 hover:bg-teal-100 rounded-xl min-h-[40px]"
+                >
+                  Open Step-by-Step Search Popup
+                </button>
+              </div>
+
+              {discoverMode === 'ranked' ? (
+                <div className="space-y-8">
+                  <RankedPropertyGrid
+                    listings={filteredRankedListings}
+                    selectedListingId={selectedListing.id}
+                    savedListingIds={userProfile?.savedListingIds || []}
+                    compareListingIds={compareIds}
+                    onToggleCompare={handleToggleCompare}
+                    onClearCompare={() => setCompareIds([])}
+                    onToggleSave={(l) => void handleToggleSave(l)}
+                    onWatch360Reel={(l) => jumpToReelPlayer(l)}
+                    onStartPurchasePlan={(l) => {
+                      setSelectedListingId(l.id);
+                      setSection('buy');
+                    }}
+                  />
+
+                  <div ref={reelTheaterRef} className="pt-2">
+                    <ReelsFeedView
+                      listings={effectiveListings}
+                      selectedListing={selectedListing}
+                      onSelectListing={(l) => setSelectedListingId(l.id)}
+                      filters={filters}
+                      onChangeFilters={handleApplyMarketplaceFilters}
+                      onOpenGuidedFinder={() => setGuidedModalOpen(true)}
+                      onOpenCommunityOptIn={() => setCommunityModalOpen(true)}
+                      likedListingIds={likedMap}
+                      savedListingIds={userProfile?.savedListingIds || []}
+                      onToggleLike={(l) => void handleToggleLike(l)}
+                      onToggleSave={(l) => void handleToggleSave(l)}
+                      comments={comments}
+                      reviews={reviews}
+                      onSubmitComment={handleSubmitComment}
+                      onSubmitReview={handleSubmitReview}
+                      onOpenSiteVisit={(l) => setVisitModalListing(l)}
+                      onOpenNegotiation={(l) => void handleOpenNegotiation(l)}
+                      onCustomizeListing={(l) => setCustomizeModalListing(l)}
+                      onStartFinancing={(l) => {
+                        setSelectedListingId(l.id);
+                        setSection('buy');
+                      }}
+                      onViewOnMap={(l) => {
+                        setSelectedListingId(l.id);
+                        setDiscoverMode('map');
+                      }}
+                      onSelectDeveloper={(devId) => {
+                        setSelectedDeveloperFilter(devId);
+                        setSection('builders');
+                      }}
+                      isAuthenticated={Boolean(user)}
+                      onRequestSignIn={() => void handleSignIn()}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <ExploreMapView
+                  listings={effectiveListings}
+                  developers={developers}
+                  selectedListing={selectedListing}
+                  filters={filters}
+                  onChangeFilters={handleApplyMarketplaceFilters}
+                  onOpenGuidedFinder={() => setGuidedModalOpen(true)}
+                  onSelectListing={(l) => setSelectedListingId(l.id)}
+                  onWatch360Reel={(l) => jumpToReelPlayer(l)}
+                  onBookSiteVisit={(l) => setVisitModalListing(l)}
+                  onCustomizeListing={(l) => setCustomizeModalListing(l)}
+                />
+              )}
+            </div>
           )}
 
-          {section === 'map' && (
-            <ExploreMapView
-              listings={listings}
-              developers={developers}
-              selectedListing={selectedListing}
-              filters={filters}
-              onChangeFilters={handleApplyMarketplaceFilters}
-              onOpenGuidedFinder={() => setGuidedModalOpen(true)}
-              onSelectListing={(l) => setSelectedListingId(l.id)}
-              onWatch360Reel={(l) => {
-                setSelectedListingId(l.id);
-                setSection('reels');
-              }}
-              onBookSiteVisit={(l) => setVisitModalListing(l)}
-              onCustomizeListing={(l) => setCustomizeModalListing(l)}
-            />
-          )}
-
-          {section === 'developers' && (
-            <DevelopersDirectoryView
-              developers={developers}
-              listings={listings}
-              selectedDeveloperId={selectedDeveloperFilter}
-              onFilterByDeveloper={setSelectedDeveloperFilter}
-              onWatchReel={(l) => {
-                setSelectedListingId(l.id);
-                setSection('reels');
-              }}
-              onPublishListing={handlePublishListing}
-              isAuthenticated={Boolean(user)}
-              onRequestSignIn={() => void handleSignIn()}
-              openUploadStudioInitially={openUploadStudio}
-              onConsumeOpenUploadStudio={() => setOpenUploadStudio(false)}
-            />
-          )}
-
-          {section === 'transactions' && (
+          {/* PAGE 2: BUY & CLOSE (3 Plans, Country Rules, Soft-Copy Upload, Gov Verify, Bank Dispatch, 1.5% Broker) */}
+          {section === 'buy' && (
             <TransactionsAndLegalView
-              listings={listings}
+              listings={effectiveListings}
               selectedListing={selectedListing}
               onSelectListing={(l) => setSelectedListingId(l.id)}
               transactions={transactions}
               legalDocuments={legalDocs}
               tickets={tickets}
+              eligibilityChecks={eligibilityChecks}
+              brokerBargains={brokerBargains}
+              onSaveSoftCopyEligibility={saveSoftCopyEligibilityResult}
+              onCompleteGovDoubleVerify={completeGovDoubleVerification}
+              onHireBrokerBargain={createOrUpdateBrokerBargain}
+              onEscalateToBuilderAgent={handleEscalateToBuilderAgent}
               onCreateTransaction={createTransaction}
               onAdvanceTransaction={advanceTransactionStatus}
               onCreateLegalDoc={createLegalDocument}
@@ -766,9 +894,28 @@ export default function App() {
             />
           )}
 
-          {section === 'dashboard' && (
+          {/* PAGE 3: BUILDERS & PAID 360° REEL ADS */}
+          {section === 'builders' && (
+            <DevelopersDirectoryView
+              developers={developers}
+              listings={effectiveListings}
+              paidReelAds={paidReelAds}
+              selectedDeveloperId={selectedDeveloperFilter}
+              onFilterByDeveloper={setSelectedDeveloperFilter}
+              onWatchReel={(l) => jumpToReelPlayer(l)}
+              onPublishListing={handlePublishListing}
+              onLaunchPaidReelAd={createPaidReelAd}
+              isAuthenticated={Boolean(user)}
+              onRequestSignIn={() => void handleSignIn()}
+              openUploadStudioInitially={openUploadStudio}
+              onConsumeOpenUploadStudio={() => setOpenUploadStudio(false)}
+            />
+          )}
+
+          {/* PAGE 4: MY HOME (Dashboards, Saved, Zestimates, Broker Bargains, Paid Ads) */}
+          {section === 'myhome' && (
             <ZillowDashboardsView
-              listings={listings}
+              listings={effectiveListings}
               developers={developers}
               savedListingIds={userProfile?.savedListingIds || []}
               transactions={transactions}
@@ -778,12 +925,11 @@ export default function App() {
               negotiations={negotiations}
               tickets={tickets}
               customizationRequests={customizationRequests}
+              paidReelAds={paidReelAds}
+              brokerBargains={brokerBargains}
               marketingSubscription={marketingSubscription}
-              onWatchReel={(l) => {
-                setSelectedListingId(l.id);
-                setSection('reels');
-              }}
-              onOpenTransactions={() => setSection('transactions')}
+              onWatchReel={(l) => jumpToReelPlayer(l)}
+              onOpenTransactions={() => setSection('buy')}
               onOpenChatThread={(threadId) => {
                 setActiveThreadId(threadId);
                 setChatOpen(true);
@@ -794,46 +940,40 @@ export default function App() {
           )}
         </main>
 
-        {/* Quiet Footer */}
-        <footer className="bg-white border-t border-slate-200 mt-10">
-          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
-            <div className="flex items-center gap-3">
-              <LivingLogo size="sm" />
-              <span>Apartment Construction &amp; 360° Video Reel Marketplace</span>
-            </div>
-            <div className="flex flex-wrap items-center gap-4">
-              <button type="button" onClick={() => setGuidedModalOpen(true)} className="hover:text-slate-900">
-                Guided Property Finder
-              </button>
-              <button type="button" onClick={() => setCommunityModalOpen(true)} className="hover:text-slate-900">
-                WhatsApp Group &amp; Email Alerts
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setOpenUploadStudio(true);
-                  setSection('developers');
-                }}
-                className="hover:text-slate-900"
-              >
-                Builder 360° Upload Studio
-              </button>
-              <button type="button" onClick={() => setSection('transactions')} className="hover:text-slate-900">
-                Escrow &amp; Legal Pipeline
-              </button>
-              <button type="button" onClick={() => setChatOpen(true)} className="hover:text-slate-900">
-                Negotiation Desk
-              </button>
-            </div>
-          </div>
-        </footer>
+        {/* Full Zillow-Adapted Footer + Architectural Skyline */}
+        <ZillowStyleFooter
+          onFilterCity={(cityName) => {
+            handleApplyMarketplaceFilters({ ...filters, searchQuery: cityName });
+            setSection('discover');
+            setDiscoverMode('ranked');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onFilterDiscountsOnly={() => {
+            handleApplyMarketplaceFilters({ ...filters, onlyDiscounts: true });
+            setSection('discover');
+            setDiscoverMode('ranked');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onNavigateSection={(sec) => {
+            setSection(sec);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onOpenGuidedWizard={() => setGuidedModalOpen(true)}
+          onOpenCommunityOptIn={() => setCommunityModalOpen(true)}
+          onOpenNegotiationDesk={() => setChatOpen(true)}
+          onOpenUploadStudio={() => {
+            setOpenUploadStudio(true);
+            setSection('builders');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        />
 
         {/* Floating Quick Access: 24/7 AI Customer Care & Negotiation Room */}
         <div className="fixed bottom-5 right-5 z-40 flex items-center gap-2.5">
           <button
             type="button"
             onClick={() => setCareOpen(true)}
-            className="px-4 py-3 rounded-full bg-teal-700 hover:bg-teal-800 text-white shadow-lg flex items-center gap-2 text-xs font-medium transition-colors"
+            className="px-4 py-3 rounded-full bg-teal-700 hover:bg-teal-800 text-white shadow-lg flex items-center gap-2 text-xs font-semibold transition-colors"
             aria-label="Open 24/7 AI customer care"
           >
             <Headphones className="w-4 h-4" />
@@ -842,11 +982,11 @@ export default function App() {
           <button
             type="button"
             onClick={() => setChatOpen(true)}
-            className="px-4 py-3 rounded-full bg-slate-900 hover:bg-slate-800 text-white shadow-lg flex items-center gap-2 text-xs font-medium transition-colors"
+            className="px-4 py-3 rounded-full bg-slate-900 hover:bg-slate-800 text-white shadow-lg flex items-center gap-2 text-xs font-semibold transition-colors"
             aria-label="Open negotiation chat"
           >
             <MessageCircle className="w-4 h-4" />
-            <span>Negotiate ({negotiations.length})</span>
+            <span>AI &amp; Builder Chat ({negotiations.length})</span>
           </button>
         </div>
 
@@ -864,7 +1004,7 @@ export default function App() {
           />
         )}
 
-        {/* Real-Time In-App Negotiation Chat Drawer (AI Robot Broker -> Company Agent Handover) */}
+        {/* Real-Time In-App Negotiation Chat Drawer (AI Robot Agent -> Builder Company Agent + Human Broker 1.5% Option) */}
         <NegotiationChatDrawer
           isOpen={chatOpen}
           onClose={() => setChatOpen(false)}
@@ -877,12 +1017,16 @@ export default function App() {
           messages={threadMessages}
           onSendMessage={handleSendNegotiationMessage}
           onScheduleSiteVisitFromThread={(lid) => {
-            const target = listings.find((l) => l.id === lid);
+            const target = effectiveListings.find((l) => l.id === lid);
             if (target) setVisitModalListing(target);
           }}
           onProceedToFinancing={(lid) => {
             setSelectedListingId(lid);
-            setSection('transactions');
+            setSection('buy');
+          }}
+          onHireHumanBroker={(lid) => {
+            setSelectedListingId(lid);
+            setSection('buy');
           }}
           brokerReplying={brokerReplying}
           brokerError={brokerError}
@@ -899,10 +1043,10 @@ export default function App() {
           isAuthenticated={Boolean(user)}
         />
 
-        {/* Sequential Guided Property Finder Popup (Residential/Commercial -> Buy/Rent -> Subcategory & Spaces) */}
+        {/* Sequential Guided Property Finder Popup (Step 1: Zillow Search Bar -> Buy/Rent -> Building & Rooms) */}
         <GuidedPreferenceModal
           isOpen={guidedModalOpen}
-          listings={listings}
+          listings={effectiveListings}
           currentFilters={filters}
           onApplyFilters={handleApplyMarketplaceFilters}
           onOpenCommunityOptIn={() => setCommunityModalOpen(true)}
@@ -935,5 +1079,13 @@ export default function App() {
         />
       </div>
     </ErrorBoundary>
+  );
+}
+
+export default function App() {
+  return (
+    <LocaleProvider>
+      <MarketplaceShell />
+    </LocaleProvider>
   );
 }

@@ -11,7 +11,8 @@ import {
 import { Calendar, Eye, Filter, MapPin, Search, SlidersHorizontal } from 'lucide-react';
 import { Developer, Listing } from '../types/marketplace';
 import { MarketplaceFilterState, matchesMarketplaceFilters } from '../utils/spaceFilters';
-import { formatCurrency } from './ReelsFeedView';
+import { getEffectiveDiscountedPrice, rankMarketplaceListings } from '../data/countryPurchaseRules';
+import { formatCompactCurrency, formatCurrency } from './ReelsFeedView';
 import { formatTimecode } from './Panorama360ReelPlayer';
 import { SpaceSpecsFilterBar } from './SpaceSpecsFilterBar';
 
@@ -46,12 +47,11 @@ const PropertyMarkerWithInfo: React.FC<PropertyMarkerProps> = ({
   const [markerRef, marker] = useAdvancedMarkerRef();
   const [infoOpen, setInfoOpen] = useState(false);
 
+  const effPrice = getEffectiveDiscountedPrice(listing);
   const labelPrice =
     listing.listingType === 'rent'
       ? `${formatCurrency(listing.monthlyRent)}/mo`
-      : listing.price >= 1000000
-      ? `$${(listing.price / 1000000).toFixed(2)}M`
-      : `$${Math.round(listing.price / 1000)}K`;
+      : formatCompactCurrency(effPrice);
 
   return (
     <>
@@ -146,7 +146,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
   }, []);
 
   const filtered = useMemo(() => {
-    return listings.filter((item) => {
+    const matched = listings.filter((item) => {
       if (!matchesMarketplaceFilters(item, filters)) return false;
       if (devFilter !== 'all' && item.developerId !== devFilter) return false;
       if (searchTerm.trim()) {
@@ -156,6 +156,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
       }
       return true;
     });
+    return rankMarketplaceListings(matched);
   }, [listings, filters, devFilter, searchTerm]);
 
   const handleCardClick = (item: Listing) => {
@@ -299,17 +300,28 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
                     </div>
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="text-xs font-medium text-teal-700 truncate">
-                        {item.developerName} · {item.propertyCategory || 'Residential'} ({item.propertySubtype || 'Apartment'}) · {item.status}
+                        {(item.discountPercent || 0) > 0
+                          ? `${item.discountPercent}% Offer · `
+                          : item.isPromotedAd
+                          ? 'Sponsored Ad · '
+                          : ''}
+                        {item.developerName} · {item.propertySubtype || 'Apartment'} · {item.status}
                       </div>
                       <div className="text-sm font-semibold text-slate-900 truncate">
                         {item.buildingName} · {item.unitNumber}
                       </div>
                       <div className="text-xs text-slate-500 truncate">{item.streetAddress}</div>
-                      <div className="text-sm font-mono font-semibold text-slate-900 tabular-nums pt-0.5">
-                        {formatCurrency(item.price)} · {formatCurrency(item.monthlyRent)}/mo
+                      <div className="text-sm font-mono font-semibold text-slate-900 tabular-nums pt-0.5 flex items-baseline gap-1.5">
+                        <span>{formatCurrency(getEffectiveDiscountedPrice(item))}</span>
+                        {(item.discountPercent || 0) > 0 && (
+                          <span className="text-xs text-slate-400 line-through">
+                            {formatCurrency(item.price)}
+                          </span>
+                        )}
+                        <span className="text-xs text-slate-600">· {formatCurrency(item.monthlyRent)}/mo</span>
                       </div>
                       <div className="text-xs text-slate-600 tabular-nums">
-                        {item.beds} bd · {item.baths} ba · {item.sqft.toLocaleString()} sq ft · {item.facilities.length} pinned facilities
+                        {item.beds} bd · {item.baths} ba · {item.sqft.toLocaleString()} sq ft · {item.soldCount} Sold
                       </div>
                     </div>
                   </div>

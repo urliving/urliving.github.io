@@ -420,6 +420,62 @@ Rules for evaluation:
     });
   });
 
+  // 5. Gemini AI Batch Translation Endpoint for Any World Language
+  app.post('/api/ai/translate', async (req: Request, res: Response) => {
+    try {
+      const body = req.body as {
+        targetLanguage?: string;
+        targetLanguageName?: string;
+        texts?: string[];
+      };
+
+      const targetLang = String(body?.targetLanguage || '').trim().slice(0, 20);
+      const targetLangName = String(body?.targetLanguageName || targetLang).trim().slice(0, 80);
+      const texts = Array.isArray(body?.texts)
+        ? body.texts.slice(0, 40).map((t) => String(t || '').slice(0, 1000))
+        : [];
+
+      if (!targetLang || texts.length === 0) {
+        res.status(400).json({ error: 'targetLanguage and non-empty texts array are required.' });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      const interaction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        input: `Translate each English real-estate marketplace UI string into "${targetLangName}" (ISO code: ${targetLang}). Keep numbers, currency symbols, brand name "living.com", and punctuation intact. Return a JSON object with a "translations" array of exact length ${texts.length} matching the input order.\n\nInput strings:\n${JSON.stringify(texts)}`,
+        system_instruction:
+          'You are a professional real-estate & fintech localization translator. Return strict JSON only.',
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              translations: {
+                type: 'array',
+                items: { type: 'string' },
+              },
+            },
+            required: ['translations'],
+          },
+        },
+      });
+
+      const raw = interaction.output_text?.trim();
+      if (!raw) {
+        res.status(502).json({ error: 'Empty translation output.' });
+        return;
+      }
+      const parsed = JSON.parse(raw) as { translations?: string[] };
+      res.json({ translations: parsed.translations || [] });
+    } catch (err) {
+      const { status, message } = getErrorStatus(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
   // Vite middleware in development, static dist/ in production
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

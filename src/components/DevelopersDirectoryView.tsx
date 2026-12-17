@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Building2, CheckCircle2, Film, MapPin, Plus, Star, Trash2, Upload } from 'lucide-react';
+import { Building2, CheckCircle2, CreditCard, Film, MapPin, Megaphone, Plus, Star, Trash2, Upload } from 'lucide-react';
 import {
   IMG_GARDEN,
   IMG_LOFT,
@@ -13,6 +13,9 @@ import {
   FacilityPin,
   Listing,
   ListingSpaceSpecs,
+  PaidReelAdRecord,
+  PaidReelAdTier,
+  PaymentPlatform,
   PropertyCategory,
   PropertySubtype,
 } from '../types/marketplace';
@@ -20,16 +23,27 @@ import {
   COMMERCIAL_SPACE_FIELDS,
   RESIDENTIAL_SPACE_FIELDS,
 } from '../utils/spaceFilters';
-import { formatCurrency } from './ReelsFeedView';
+import { getEffectiveDiscountedPrice, rankMarketplaceListings } from '../data/countryPurchaseRules';
+import { formatCurrency } from '../services/currencyStore';
 import { formatTimecode } from './Panorama360ReelPlayer';
 
 interface DevelopersDirectoryViewProps {
   developers: Developer[];
   listings: Listing[];
+  paidReelAds: PaidReelAdRecord[];
   selectedDeveloperId: string | null;
   onFilterByDeveloper: (developerId: string | null) => void;
   onWatchReel: (listing: Listing) => void;
   onPublishListing: (listing: Listing, newDeveloper?: Developer) => Promise<void>;
+  onLaunchPaidReelAd: (params: {
+    listing: Listing;
+    adTier: PaidReelAdTier;
+    durationDays: number;
+    priceUsd: number;
+    offerHeadline: string;
+    paymentPlatform: PaymentPlatform;
+    estimatedReach: number;
+  }) => Promise<PaidReelAdRecord>;
   isAuthenticated: boolean;
   onRequestSignIn: () => void;
   openUploadStudioInitially?: boolean;
@@ -50,19 +64,70 @@ const HERO_PRESETS = [
   { label: 'Rooftop Amenities Hero', url: IMG_ROOFTOP },
 ];
 
+const AD_PACKAGES: {
+  tier: PaidReelAdTier;
+  days: number;
+  priceUsd: number;
+  reach: number;
+  desc: string;
+}[] = [
+  {
+    tier: 'Spotlight Reel Ad',
+    days: 7,
+    priceUsd: 199,
+    reach: 18000,
+    desc: 'Promoted placement in top high-selling reel feed for 7 days.',
+  },
+  {
+    tier: 'Featured Map & Feed Boost',
+    days: 30,
+    priceUsd: 499,
+    reach: 65000,
+    desc: 'Priority ranking across Search Hero, Split Map pins & 360° feed for 30 days.',
+  },
+  {
+    tier: 'Global Campaign Takeover',
+    days: 30,
+    priceUsd: 1299,
+    reach: 240000,
+    desc: 'Multi-country spotlight across 135+ languages + WhatsApp/Email club broadcast.',
+  },
+];
+
+const AD_PAYMENT_METHODS: PaymentPlatform[] = [
+  'Stripe',
+  'Wire / ACH',
+  'Wise',
+  'PayPal',
+  'Revolut',
+  'Apple Pay',
+  'USDC Escrow',
+];
+
 export const DevelopersDirectoryView: React.FC<DevelopersDirectoryViewProps> = ({
   developers,
   listings,
+  paidReelAds,
   selectedDeveloperId,
   onFilterByDeveloper,
   onWatchReel,
   onPublishListing,
+  onLaunchPaidReelAd,
   isAuthenticated,
   onRequestSignIn,
   openUploadStudioInitially,
   onConsumeOpenUploadStudio,
 }) => {
   const [showStudio, setShowStudio] = useState(Boolean(openUploadStudioInitially));
+  const [showAdCheckout, setShowAdCheckout] = useState(false);
+
+  // Paid 360° Reel Ad Checkout State
+  const [adListingId, setAdListingId] = useState<string>(listings[0]?.id || '');
+  const [adTier, setAdTier] = useState<PaidReelAdTier>('Featured Map & Feed Boost');
+  const [adHeadline, setAdHeadline] = useState('Featured Builder Showcase · Instant Online Booking');
+  const [adPayMethod, setAdPayMethod] = useState<PaymentPlatform>('Stripe');
+  const [adBusy, setAdBusy] = useState(false);
+  const [adNotice, setAdNotice] = useState<string | null>(null);
 
   React.useEffect(() => {
     if (openUploadStudioInitially) {
@@ -283,32 +348,217 @@ export const DevelopersDirectoryView: React.FC<DevelopersDirectoryViewProps> = (
     }
   };
 
-  const visibleListings = selectedDeveloperId
-    ? listings.filter((l) => l.developerId === selectedDeveloperId)
-    : listings;
+  const visibleListings = rankMarketplaceListings(
+    selectedDeveloperId
+      ? listings.filter((l) => l.developerId === selectedDeveloperId)
+      : listings
+  );
+
+  const selectedAdPackage = AD_PACKAGES.find((p) => p.tier === adTier) || AD_PACKAGES[1];
+
+  const handlePayReelAd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAuthenticated) {
+      onRequestSignIn();
+      return;
+    }
+    const targetListing = listings.find((l) => l.id === adListingId) || listings[0];
+    if (!targetListing) return;
+
+    setAdBusy(true);
+    setAdNotice(null);
+    try {
+      const created = await onLaunchPaidReelAd({
+        listing: targetListing,
+        adTier: selectedAdPackage.tier,
+        durationDays: selectedAdPackage.days,
+        priceUsd: selectedAdPackage.priceUsd,
+        offerHeadline: adHeadline.trim() || 'Featured 360° Builder Showcase',
+        paymentPlatform: adPayMethod,
+        estimatedReach: selectedAdPackage.reach,
+      });
+      setAdNotice(
+        `Paid 360° Reel Ad Live! Receipt ${created.referenceCode} via ${created.paymentPlatform} (${formatCurrency(created.priceUsd)}). Listing boosted in global marketplace ranking.`
+      );
+      setShowAdCheckout(false);
+    } finally {
+      setAdBusy(false);
+    }
+  };
 
   return (
     <div className="space-y-8">
-      {/* Header & Developer Upload Studio Toggle */}
-      <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {/* Header & Studio / Paid Reel Ad Toggles */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div className="space-y-1">
           <h1 className="text-2xl font-bold text-slate-900">
-            Construction Companies &amp; Brand Developments
+            Construction Companies, 360° Upload Studio &amp; Paid Reel Ads
           </h1>
           <p className="text-sm text-slate-600">
-            Every major apartment builder on one platform — inspect track records, sold/rented volume, and publish 5–15 min 360° property reels.
+            Publish 5–15 min 360° property reels, boost listings via online ad payments, and rank in priority discovery slots.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowStudio((s) => !s)}
-          className="px-4 py-2.5 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
-        >
-          <Upload className="w-4 h-4" />
-          <span>{showStudio ? 'Close 360° Upload Studio' : 'Upload 360° Reel & Property'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowAdCheckout((v) => !v)}
+            className="px-4 py-2.5 text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap min-h-[44px]"
+          >
+            <Megaphone className="w-4 h-4 text-teal-400" />
+            <span>{showAdCheckout ? 'Close Reel Ad Checkout' : 'Launch Paid 360° Reel Ad'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowStudio((s) => !s)}
+            className="px-4 py-2.5 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap min-h-[44px]"
+          >
+            <Upload className="w-4 h-4" />
+            <span>{showStudio ? 'Close 360° Upload Studio' : 'Upload 360° Reel & Property'}</span>
+          </button>
+        </div>
       </div>
+
+      {/* Paid 360° Reel Advertisements Checkout & Active Campaigns */}
+      {(showAdCheckout || adNotice || paidReelAds.length > 0) && (
+        <section className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <Megaphone className="w-5 h-5 text-teal-700" />
+                <span>Paid 360° Reel Advertisements (Pay Online to Boost Listing)</span>
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Sponsored 360° reel ads automatically elevate properties behind discount offers &amp; high-selling showcases.
+              </p>
+            </div>
+            <span className="text-xs font-mono text-teal-700 tabular-nums">
+              {paidReelAds.length} Active Paid Campaigns
+            </span>
+          </div>
+
+          {adNotice && (
+            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-950 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{adNotice}</span>
+            </div>
+          )}
+
+          {showAdCheckout && (
+            <form onSubmit={handlePayReelAd} className="space-y-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Select Property 360° Reel to Promote
+                  </label>
+                  <select
+                    value={adListingId}
+                    onChange={(e) => setAdListingId(e.target.value)}
+                    className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white"
+                  >
+                    {listings.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.buildingName} ({l.unitNumber}) — {l.developerName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Promotional Ad Headline
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={adHeadline}
+                    onChange={(e) => setAdHeadline(e.target.value)}
+                    placeholder="e.g. Limited Builder Financing Offer · Tour 360° Inside"
+                    className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {AD_PACKAGES.map((pkg) => (
+                  <button
+                    key={pkg.tier}
+                    type="button"
+                    onClick={() => setAdTier(pkg.tier)}
+                    className={`p-4 rounded-xl border-2 text-left transition-colors ${
+                      adTier === pkg.tier
+                        ? 'border-teal-700 bg-teal-50/50'
+                        : 'border-slate-200 bg-white hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-slate-900">{pkg.tier}</span>
+                      <span className="font-mono font-bold text-teal-700 tabular-nums">
+                        {formatCurrency(pkg.priceUsd)}
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 mt-1 tabular-nums">
+                      {pkg.days} Days · ~{pkg.reach.toLocaleString()} Estimated Views
+                    </div>
+                    <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">{pkg.desc}</p>
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pt-1">
+                <div className="flex-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Online Payment Rail
+                  </label>
+                  <select
+                    value={adPayMethod}
+                    onChange={(e) => setAdPayMethod(e.target.value as PaymentPlatform)}
+                    className="w-full sm:max-w-xs px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white"
+                  >
+                    {AD_PAYMENT_METHODS.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={adBusy}
+                  className="px-6 py-3 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-xl flex items-center justify-center gap-2 disabled:opacity-50 min-h-[46px]"
+                >
+                  <CreditCard className="w-4 h-4" />
+                  <span>
+                    {adBusy
+                      ? 'Processing Ad Payment...'
+                      : `Pay ${formatCurrency(selectedAdPackage.priceUsd)} & Launch 360° Reel Ad`}
+                  </span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {paidReelAds.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {paidReelAds.map((ad) => (
+                <div key={ad.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-teal-700">{ad.adTier}</span>
+                    <span className="font-mono text-emerald-700 font-semibold">{ad.status}</span>
+                  </div>
+                  <div className="text-sm font-bold text-slate-900 truncate">{ad.listingTitle}</div>
+                  <div className="text-xs text-slate-600">{ad.offerHeadline}</div>
+                  <div className="text-[11px] font-mono text-slate-500 pt-1 tabular-nums">
+                    {formatCurrency(ad.priceUsd)} via {ad.paymentPlatform} · {ad.referenceCode}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Developer 360 Reel Upload Studio */}
       {showStudio && (
@@ -976,8 +1226,14 @@ export const DevelopersDirectoryView: React.FC<DevelopersDirectoryViewProps> = (
                     <MapPin className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">{item.streetAddress}</span>
                   </div>
-                  <div className="text-sm font-mono font-semibold text-slate-900 tabular-nums pt-1">
-                    {formatCurrency(item.price)} · {formatCurrency(item.monthlyRent)}/mo
+                  <div className="text-sm font-mono font-semibold text-slate-900 tabular-nums pt-1 flex items-baseline gap-1.5">
+                    <span>{formatCurrency(getEffectiveDiscountedPrice(item))}</span>
+                    {(item.discountPercent || 0) > 0 && (
+                      <span className="text-xs text-slate-400 line-through">
+                        {formatCurrency(item.price)}
+                      </span>
+                    )}
+                    <span className="text-xs text-slate-600">· {formatCurrency(item.monthlyRent)}/mo</span>
                   </div>
                   <div className="text-xs text-slate-600 tabular-nums">
                     {item.beds} bd · {item.baths} ba · {item.sqft.toLocaleString()} sq ft · {item.soldCount} Sold · {item.rentedCount} Rented

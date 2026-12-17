@@ -117,7 +117,19 @@ export interface Listing {
   companyAgentName?: string;
   freelanceBrokerName?: string;
   spaceSpecs?: ListingSpaceSpecs;
+  discountPercent?: number;
+  offerHeadline?: string;
+  isPromotedAd?: boolean;
+  adTier?: PaidReelAdTier;
+  walkScore?: number;
+  transitScore?: number;
+  schoolRating?: number;
 }
+
+export const GLOBAL_FIXED_BROKER_FEE_RATE = 0.015; // 1.5% globally fixed human broker bargain fee
+
+export type PurchasePlanType = 'Full Payment' | 'Installment' | 'Loan';
+export type PaidReelAdTier = 'Spotlight Reel Ad' | 'Featured Map & Feed Boost' | 'Global Campaign Takeover';
 
 export interface ReelComment {
   id: string;
@@ -153,7 +165,10 @@ export type PaymentStage =
   | 'Down Payment'
   | 'Security Deposit + 1st Month'
   | 'Closing Settlement'
-  | 'Monthly Rent';
+  | 'Monthly Rent'
+  | 'Installment Milestone'
+  | 'Broker Fixed Fee Settlement'
+  | 'Reel Ad Placement';
 
 export type FinancingMode = 'Cash' | 'Mortgage' | 'Developer Installment' | 'Monthly Lease';
 
@@ -170,14 +185,57 @@ export interface TransactionRecord {
   listingId: string;
   listingTitle: string;
   developerName: string;
-  transactionType: 'purchase' | 'rent';
+  transactionType: 'purchase' | 'rent' | 'ad';
+  purchasePlan?: PurchasePlanType;
+  countryCode?: string;
   paymentPlatform: PaymentPlatform;
   paymentStage: PaymentStage;
   financingMode: FinancingMode;
   amount: number;
   currency: string;
   referenceCode: string;
+  bankDispatchRef?: string;
+  govDispatchRef?: string;
+  brokerFeeAmount?: number;
+  negotiatedDiscountPct?: number;
+  recipientParty?: string;
   status: TransactionStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaidReelAdRecord {
+  id: string;
+  advertiserId: string;
+  advertiserName: string;
+  listingId: string;
+  listingTitle: string;
+  developerName: string;
+  adTier: PaidReelAdTier;
+  durationDays: number;
+  priceUsd: number;
+  offerHeadline: string;
+  paymentPlatform: PaymentPlatform;
+  referenceCode: string;
+  status: 'Paid & Active' | 'Paused';
+  estimatedReach: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BrokerBargainRecord {
+  id: string;
+  buyerId: string;
+  listingId: string;
+  listingTitle: string;
+  brokerName: string;
+  originalPriceUsd: number;
+  negotiatedDiscountPct: number;
+  discountedPriceUsd: number;
+  fixedFeeRate: number;
+  fixedBrokerFeeUsd: number;
+  status: 'Bargaining' | 'Discount Locked' | 'Fee Paid';
+  paymentReference?: string;
   createdAt: string;
   updatedAt: string;
 }

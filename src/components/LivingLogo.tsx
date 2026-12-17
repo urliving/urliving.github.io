@@ -6,11 +6,14 @@ interface LivingLogoProps {
 
 export const LivingLogo: React.FC<LivingLogoProps> = ({ size = 'md' }) => {
   const iconSize = size === 'sm' ? 'w-7 h-7' : 'w-8 h-8';
+  const pixelSize = size === 'sm' ? 28 : 32;
   const textSize = size === 'sm' ? 'text-lg' : 'text-xl';
 
   return (
     <span className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 select-none">
       <svg
+        width={pixelSize}
+        height={pixelSize}
         viewBox="0 0 36 36"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
