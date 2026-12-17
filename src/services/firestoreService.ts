@@ -17,6 +17,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { auth, clampText, db, handleFirestoreError, OperationType, sanitizeId } from '../lib/firebase';
+import { resolveMediaAssetUrl } from '../data/marketplaceCatalog';
 import {
   BrokerBargainRecord,
   CreditScoreBand,
@@ -316,8 +317,8 @@ export async function fetchPublishedListings(): Promise<Listing[]> {
         streetAddress: data.streetAddress,
         lat: data.lat,
         lng: data.lng,
-        heroImage: data.heroImage,
-        panoramaImage: data.panoramaImage,
+        heroImage: resolveMediaAssetUrl(data.heroImage),
+        panoramaImage: resolveMediaAssetUrl(data.panoramaImage),
         reelDurationSeconds: data.reelDurationSeconds,
         reelVideoUrl: data.reelVideoUrl,
         reelDescription: data.reelDescription,

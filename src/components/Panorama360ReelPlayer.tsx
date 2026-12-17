@@ -1,18 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowLeft,
-  ArrowRight,
-  ArrowUp,
   Bookmark,
   Compass,
+  Hand,
   Heart,
   Maximize2,
   MessageSquare,
   Minimize2,
   Pause,
   Play,
-  RotateCcw,
   RotateCw,
   Share2,
   Star,
@@ -20,6 +16,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { FacilityPin, Listing } from '../types/marketplace';
+import { resolveMediaAssetUrl } from '../data/marketplaceCatalog';
 
 interface Panorama360ReelPlayerProps {
   listing: Listing;
@@ -42,90 +39,16 @@ export function formatTimecode(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-const MIN_FOV = 21; // ~4.5x crystal-clear detail zoom
-const DEFAULT_FOV = 74; // 1.3x comfortable Google Street View feel
-const MAX_FOV = 96; // 1.0x wide view
+const BASE_FOV_DEG = 96; // 1x wide view -> up to 4x detail zoom
 
-function fovToZoomFactor(fovDeg: number): number {
-  return Number((MAX_FOV / Math.max(MIN_FOV, Math.min(MAX_FOV, fovDeg))).toFixed(1));
+function zoomToFov(zoomLevel: number): number {
+  const clampedZoom = Math.max(1, Math.min(4, zoomLevel));
+  return BASE_FOV_DEG / clampedZoom;
 }
 
-function zoomFactorToFov(zoom: number): number {
-  return Math.max(MIN_FOV, Math.min(MAX_FOV, MAX_FOV / Math.max(1, Math.min(4.57, zoom))));
+function fovToZoom(fovDeg: number): number {
+  return Math.max(1, Math.min(4, BASE_FOV_DEG / Math.max(20, fovDeg)));
 }
-
-const VERTEX_SHADER_SRC = `
-  attribute vec2 a_pos;
-  varying vec2 v_uv;
-  void main() {
-    v_uv = a_pos * 0.5 + 0.5;
-    gl_Position = vec4(a_pos, 0.0, 1.0);
-  }
-`;
-
-const FRAGMENT_SHADER_SRC = `
-  precision highp float;
-  varying vec2 v_uv;
-  uniform sampler2D u_tex;
-  uniform vec2 u_res;
-  uniform float u_yaw;
-  uniform float u_pitch;
-  uniform float u_fov;
-  uniform float u_zoom;
-
-  const float PI = 3.14159265359;
-
-  vec3 sampleEquirect(vec2 uv) {
-    return texture2D(u_tex, vec2(fract(uv.x), clamp(uv.y, 0.002, 0.998))).rgb;
-  }
-
-  void main() {
-    float aspect = u_res.x / max(1.0, u_res.y);
-    float tanHalfFov = tan(radians(u_fov) * 0.5);
-    vec2 ndc = v_uv * 2.0 - 1.0;
-
-    // True Google Street View rectilinear perspective ray projection
-    vec3 ray = normalize(vec3(ndc.x * aspect * tanHalfFov, ndc.y * tanHalfFov, 1.0));
-
-    float cp = cos(u_pitch);
-    float sp = sin(u_pitch);
-    vec3 pitched = vec3(
-      ray.x,
-      ray.y * cp + ray.z * sp,
-      -ray.y * sp + ray.z * cp
-    );
-
-    float cy = cos(u_yaw);
-    float sy = sin(u_yaw);
-    vec3 worldRay = vec3(
-      pitched.x * cy + pitched.z * sy,
-      pitched.y,
-      -pitched.x * sy + pitched.z * cy
-    );
-
-    float lon = atan(worldRay.x, worldRay.z);
-    float lat = asin(clamp(worldRay.y, -0.999, 0.999));
-
-    float u = lon / (2.0 * PI) + 0.5;
-    float v = 0.5 - (lat / PI);
-
-    vec3 color = sampleEquirect(vec2(u, v));
-    // Subtle optical unsharp clarity boost as zoom magnification increases
-    if (u_zoom > 1.25) {
-      vec2 eps = vec2(1.0 / 3200.0, 1.0 / 1600.0);
-      vec3 blur = (
-        sampleEquirect(vec2(u + eps.x, v)) +
-        sampleEquirect(vec2(u - eps.x, v)) +
-        sampleEquirect(vec2(u, v + eps.y)) +
-        sampleEquirect(vec2(u, v - eps.y))
-      ) * 0.25;
-      float strength = min(0.55, (u_zoom - 1.25) * 0.17);
-      color = clamp(color + (color - blur) * strength, 0.0, 1.0);
-    }
-
-    gl_FragColor = vec4(color, 1.0);
-  }
-`;
 
 export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
   listing,
@@ -143,28 +66,16 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const tiledBufferRef = useRef<HTMLCanvasElement | null>(null);
+  const sphereBufferRef = useRef<HTMLCanvasElement | null>(null);
   const imageLoadedRef = useRef(false);
 
-  const glRef = useRef<WebGLRenderingContext | null>(null);
-  const glProgramRef = useRef<WebGLProgram | null>(null);
-  const glTexRef = useRef<WebGLTexture | null>(null);
-  const glImageDirtyRef = useRef(false);
-  const glUniformsRef = useRef<{
-    res: WebGLUniformLocation | null;
-    yaw: WebGLUniformLocation | null;
-    pitch: WebGLUniformLocation | null;
-    fov: WebGLUniformLocation | null;
-    zoom: WebGLUniformLocation | null;
-  } | null>(null);
-
   const [isPlaying, setIsPlaying] = useState(true);
-  const [autoPan, setAutoPan] = useState(false);
-  const [currentSec, setCurrentSec] = useState(18);
+  const [autoRotate, setAutoRotate] = useState(true);
+  const [currentSec, setCurrentSec] = useState(12);
   const [playbackSpeed, setPlaybackSpeed] = useState<1 | 1.5 | 2>(1);
-  const [fovDeg, setFovDeg] = useState<number>(DEFAULT_FOV);
+  const [zoomLevel, setZoomLevel] = useState<number>(1);
   const [yaw, setYaw] = useState(listing.facilities[0]?.yaw ?? 35);
-  const [pitch, setPitch] = useState(listing.facilities[0]?.pitch ?? 0);
+  const [pitch, setPitch] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
@@ -172,13 +83,17 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
 
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchStartDistRef = useRef<number | null>(null);
-  const pinchStartFovRef = useRef<number>(DEFAULT_FOV);
+  const pinchStartZoomRef = useRef<number>(1);
   const dragStartRef = useRef<{ x: number; y: number; yaw: number; pitch: number } | null>(null);
 
   const yawRef = useRef(yaw);
   const pitchRef = useRef(pitch);
-  const fovRef = useRef(fovDeg);
-  const targetCameraRef = useRef<{ yaw: number; pitch: number; fov?: number } | null>(null);
+  const zoomRef = useRef(zoomLevel);
+  const isPlayingRef = useRef(isPlaying);
+  const autoRotateRef = useRef(autoRotate);
+  const isDraggingRef = useRef(isDragging);
+  const speedRef = useRef(playbackSpeed);
+  const targetCameraRef = useRef<{ yaw: number; pitch: number; zoom?: number } | null>(null);
 
   useEffect(() => {
     yawRef.current = yaw;
@@ -189,29 +104,60 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
   }, [pitch]);
 
   useEffect(() => {
-    fovRef.current = fovDeg;
-  }, [fovDeg]);
+    zoomRef.current = zoomLevel;
+  }, [zoomLevel]);
 
-  // Reset view when switching listings
   useEffect(() => {
-    setCurrentSec(12);
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+
+  useEffect(() => {
+    autoRotateRef.current = autoRotate;
+  }, [autoRotate]);
+
+  useEffect(() => {
+    isDraggingRef.current = isDragging;
+  }, [isDragging]);
+
+  useEffect(() => {
+    speedRef.current = playbackSpeed;
+  }, [playbackSpeed]);
+
+  // Reset timeline and camera when switching listings
+  useEffect(() => {
     const firstYaw = listing.facilities[0]?.yaw ?? 35;
-    const firstPitch = Math.max(-28, Math.min(28, listing.facilities[0]?.pitch ?? 0));
+    setCurrentSec(0);
     setYaw(firstYaw);
-    setPitch(firstPitch);
-    setFovDeg(DEFAULT_FOV);
-    fovRef.current = DEFAULT_FOV;
+    yawRef.current = firstYaw;
+    setPitch(0);
+    pitchRef.current = 0;
+    setZoomLevel(1);
+    zoomRef.current = 1;
     targetCameraRef.current = null;
     setIsPlaying(true);
+    setAutoRotate(true);
   }, [listing.id]);
 
-  // Handle external highlight seek & camera target
+  // Keep real <video> element synchronized with play/pause/speed if provided
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid || !listing.reelVideoUrl) return;
+    vid.playbackRate = playbackSpeed;
+    if (isPlaying) {
+      void vid.play().catch(() => {});
+    } else {
+      vid.pause();
+    }
+  }, [isPlaying, playbackSpeed, listing.reelVideoUrl, listing.id]);
+
+  // External timeline seek & camera focus (from tour stop cards below video)
   useEffect(() => {
     if (externalSeekSec !== null) {
-      setCurrentSec(Math.min(listing.reelDurationSeconds, Math.max(0, externalSeekSec)));
+      const clampedSec = Math.min(listing.reelDurationSeconds, Math.max(0, externalSeekSec));
+      setCurrentSec(clampedSec);
       if (videoRef.current && listing.reelVideoUrl) {
         videoRef.current.currentTime =
-          externalSeekSec % Math.max(1, videoRef.current.duration || 60);
+          clampedSec % Math.max(1, videoRef.current.duration || 60);
       }
     }
   }, [externalSeekSec, listing.reelDurationSeconds, listing.reelVideoUrl]);
@@ -220,71 +166,63 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
     if (externalCameraTarget) {
       targetCameraRef.current = {
         yaw: externalCameraTarget.yaw,
-        pitch: Math.max(-28, Math.min(28, externalCameraTarget.pitch)),
+        pitch: Math.max(-24, Math.min(24, externalCameraTarget.pitch)),
       };
     }
   }, [externalCameraTarget]);
 
-  // Build proportion-true 360° spherical equirectangular buffer (never vertically stretched)
+  // Load 360° photography cleanly (without crossOrigin issues on bundled local assets)
   useEffect(() => {
+    let cancelled = false;
     imageLoadedRef.current = false;
     setMediaError(false);
+
+    const resolvedSrc = resolveMediaAssetUrl(listing.panoramaImage);
     const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.src = listing.panoramaImage;
+    img.decoding = 'async';
+
     img.onload = () => {
+      if (cancelled) return;
       const natW = img.naturalWidth || 1920;
       const natH = img.naturalHeight || 1080;
-      // Equirectangular 2:1 sphere buffer at high clarity (up to 4096x2048)
-      const targetW = Math.min(4096, Math.max(2048, natW * 2));
-      const targetH = Math.round(targetW / 2);
-      const halfW = targetW / 2;
 
-      // Preserve natural aspect ratio of photography across the equatorial band
-      const naturalBandH = Math.min(targetH, Math.round(halfW * (natH / natW)));
-      const bandTopY = Math.round((targetH - naturalBandH) / 2);
+      // Seamless 360° horizontal wrap buffer keeping crisp natural architectural proportions
+      const bufW = Math.min(4096, Math.max(2400, natW * 2));
+      const halfW = bufW / 2;
+      const bufH = Math.min(1600, Math.max(720, Math.round(halfW * (natH / natW))));
 
       const offscreen = document.createElement('canvas');
-      offscreen.width = targetW;
-      offscreen.height = targetH;
+      offscreen.width = bufW;
+      offscreen.height = bufH;
       const ctx = offscreen.getContext('2d');
       if (ctx) {
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
-
-        // Soft top zenith & bottom nadir continuation if bandTopY > 0
-        if (bandTopY > 0) {
-          const zenithGrad = ctx.createLinearGradient(0, 0, 0, bandTopY);
-          zenithGrad.addColorStop(0, '#1c1917');
-          zenithGrad.addColorStop(1, '#292524');
-          ctx.fillStyle = zenithGrad;
-          ctx.fillRect(0, 0, targetW, bandTopY + 4);
-
-          const nadirGrad = ctx.createLinearGradient(0, bandTopY + naturalBandH, 0, targetH);
-          nadirGrad.addColorStop(0, '#292524');
-          nadirGrad.addColorStop(1, '#141311');
-          ctx.fillStyle = nadirGrad;
-          ctx.fillRect(0, bandTopY + naturalBandH - 4, targetW, targetH - (bandTopY + naturalBandH) + 4);
-        }
-
-        // Draw primary half & seamless horizontal mirror across 0°/360° boundary
-        ctx.drawImage(img, 0, bandTopY, halfW, naturalBandH);
+        ctx.drawImage(img, 0, 0, halfW, bufH);
         ctx.save();
-        ctx.translate(targetW, 0);
+        ctx.translate(bufW, 0);
         ctx.scale(-1, 1);
-        ctx.drawImage(img, 0, bandTopY, halfW, naturalBandH);
+        ctx.drawImage(img, 0, 0, halfW, bufH);
         ctx.restore();
       }
-      tiledBufferRef.current = offscreen;
+      sphereBufferRef.current = offscreen;
       imageLoadedRef.current = true;
-      glImageDirtyRef.current = true;
     };
+
     img.onerror = () => {
-      setMediaError(true);
+      if (!cancelled) {
+        setMediaError(true);
+      }
+    };
+
+    img.src = resolvedSrc;
+
+    return () => {
+      cancelled = true;
     };
   }, [listing.panoramaImage]);
 
-  // Playback timer
+  // Active video playback timer (smoothly advances 360° walkthrough while playing)
   useEffect(() => {
     if (!isPlaying) return;
     const interval = window.setInterval(() => {
@@ -296,93 +234,19 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
     return () => window.clearInterval(interval);
   }, [isPlaying, playbackSpeed, listing.reelDurationSeconds]);
 
-  // Initialize WebGL rectilinear 360° sphere renderer
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const gl = canvas.getContext('webgl', {
-      antialias: true,
-      alpha: false,
-      powerPreference: 'high-performance',
-    });
-    if (!gl) {
-      glRef.current = null;
-      return;
-    }
-
-    const compile = (type: number, src: string) => {
-      const sh = gl.createShader(type);
-      if (!sh) return null;
-      gl.shaderSource(sh, src);
-      gl.compileShader(sh);
-      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-        gl.deleteShader(sh);
-        return null;
-      }
-      return sh;
-    };
-
-    const vs = compile(gl.VERTEX_SHADER, VERTEX_SHADER_SRC);
-    const fs = compile(gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SRC);
-    if (!vs || !fs) {
-      glRef.current = null;
-      return;
-    }
-
-    const prog = gl.createProgram();
-    if (!prog) {
-      glRef.current = null;
-      return;
-    }
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      glRef.current = null;
-      return;
-    }
-
-    gl.useProgram(prog);
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
-      gl.STATIC_DRAW
-    );
-    const posLoc = gl.getAttribLocation(prog, 'a_pos');
-    gl.enableVertexAttribArray(posLoc);
-    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
-
-    const tex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-
-    glRef.current = gl;
-    glProgramRef.current = prog;
-    glTexRef.current = tex;
-    glUniformsRef.current = {
-      res: gl.getUniformLocation(prog, 'u_res'),
-      yaw: gl.getUniformLocation(prog, 'u_yaw'),
-      pitch: gl.getUniformLocation(prog, 'u_pitch'),
-      fov: gl.getUniformLocation(prog, 'u_fov'),
-      zoom: gl.getUniformLocation(prog, 'u_zoom'),
-    };
-    glImageDirtyRef.current = true;
-  }, []);
-
-  // Main 60fps render loop
+  // High-reliability 60fps Canvas 2D Google-Style 360° Rectilinear Perspective Renderer
   useEffect(() => {
     let rafId = 0;
+    let lastTs = performance.now();
 
-    const renderFrame = () => {
+    const renderFrame = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+
       const canvas = canvasRef.current;
       if (canvas) {
         const rect = canvas.getBoundingClientRect();
-        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const targetW = Math.max(320, Math.floor(rect.width * dpr));
         const targetH = Math.max(240, Math.floor(rect.height * dpr));
         if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -390,14 +254,15 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
           canvas.height = targetH;
         }
 
+        // Smooth camera easing toward target or steady 360° video walkthrough glide
         if (targetCameraRef.current) {
           const diffYaw = ((targetCameraRef.current.yaw - yawRef.current + 540) % 360) - 180;
           const diffPitch = targetCameraRef.current.pitch - pitchRef.current;
-          const diffFov =
-            typeof targetCameraRef.current.fov === 'number'
-              ? targetCameraRef.current.fov - fovRef.current
+          const diffZoom =
+            typeof targetCameraRef.current.zoom === 'number'
+              ? targetCameraRef.current.zoom - zoomRef.current
               : 0;
-          if (Math.abs(diffYaw) < 0.35 && Math.abs(diffPitch) < 0.35 && Math.abs(diffFov) < 0.35) {
+          if (Math.abs(diffYaw) < 0.25 && Math.abs(diffPitch) < 0.25 && Math.abs(diffZoom) < 0.02) {
             targetCameraRef.current = null;
           } else {
             const nextYaw = (yawRef.current + diffYaw * 0.14 + 360) % 360;
@@ -406,123 +271,103 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
             pitchRef.current = nextPitch;
             setYaw(nextYaw);
             setPitch(nextPitch);
-            if (typeof targetCameraRef.current.fov === 'number') {
-              const nextFov = fovRef.current + diffFov * 0.14;
-              fovRef.current = nextFov;
-              setFovDeg(nextFov);
+            if (typeof targetCameraRef.current.zoom === 'number') {
+              const nextZoom = zoomRef.current + diffZoom * 0.16;
+              zoomRef.current = nextZoom;
+              setZoomLevel(nextZoom);
             }
           }
-        } else if (isPlaying && autoPan && !isDragging) {
-          const nextYaw = (yawRef.current + 0.08 * playbackSpeed) % 360;
+        } else if (isPlayingRef.current && autoRotateRef.current && !isDraggingRef.current) {
+          // Smooth active 360° video tour motion when playing
+          const nextYaw = (yawRef.current + 12 * speedRef.current * dt) % 360;
           yawRef.current = nextYaw;
           setYaw(nextYaw);
         }
 
-        const hasVideo = Boolean(
-          videoRef.current && listing.reelVideoUrl && videoRef.current.readyState >= 2
-        );
-        const activeSource: CanvasImageSource | null = hasVideo
-          ? videoRef.current
-          : imageLoadedRef.current && tiledBufferRef.current
-          ? tiledBufferRef.current
-          : null;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-        const gl = glRef.current;
-        if (gl && glProgramRef.current && glTexRef.current && glUniformsRef.current && activeSource) {
-          gl.viewport(0, 0, canvas.width, canvas.height);
-          gl.useProgram(glProgramRef.current);
-          gl.bindTexture(gl.TEXTURE_2D, glTexRef.current);
+          const hasVideo = Boolean(
+            videoRef.current &&
+              listing.reelVideoUrl &&
+              videoRef.current.readyState >= 2 &&
+              videoRef.current.videoWidth > 0
+          );
+          const source: CanvasImageSource | null = hasVideo
+            ? videoRef.current
+            : imageLoadedRef.current && sphereBufferRef.current
+            ? sphereBufferRef.current
+            : null;
 
-          if (hasVideo || glImageDirtyRef.current) {
-            try {
-              gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, activeSource);
-              glImageDirtyRef.current = false;
-            } catch {
-              // ignore transient cross-origin frame states
-            }
-          }
+          if (source) {
+            const srcW =
+              source instanceof HTMLVideoElement
+                ? source.videoWidth || 2400
+                : (source as HTMLCanvasElement).width;
+            const srcH =
+              source instanceof HTMLVideoElement
+                ? source.videoHeight || 1000
+                : (source as HTMLCanvasElement).height;
 
-          gl.uniform2f(glUniformsRef.current.res, canvas.width, canvas.height);
-          gl.uniform1f(glUniformsRef.current.yaw, (yawRef.current * Math.PI) / 180);
-          gl.uniform1f(glUniformsRef.current.pitch, (pitchRef.current * Math.PI) / 180);
-          gl.uniform1f(glUniformsRef.current.fov, fovRef.current);
-          gl.uniform1f(glUniformsRef.current.zoom, fovToZoomFactor(fovRef.current));
-          gl.drawArrays(gl.TRIANGLES, 0, 6);
-        } else {
-          // Canvas 2D rectilinear fallback if WebGL is unavailable
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.imageSmoothingEnabled = true;
-            ctx.imageSmoothingQuality = 'high';
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            // Curved rectilinear Street-View column projection for authentic 360° spherical perspective
+            const fovDeg = zoomToFov(zoomRef.current);
+            const fovRad = (fovDeg * Math.PI) / 180;
+            const tanHalfFov = Math.tan(fovRad * 0.5);
+            const canvasAspect = canvas.width / Math.max(1, canvas.height);
 
-            if (activeSource) {
-              const srcW =
-                activeSource instanceof HTMLVideoElement
-                  ? activeSource.videoWidth || 2048
-                  : (activeSource as HTMLCanvasElement).width;
-              const srcH =
-                activeSource instanceof HTMLVideoElement
-                  ? activeSource.videoHeight || 1024
-                  : (activeSource as HTMLCanvasElement).height;
+            const numStrips = Math.min(200, Math.max(80, Math.floor(canvas.width / 5)));
+            const destStripW = canvas.width / numStrips;
 
-              const fovFraction = fovRef.current / 360;
-              const viewSrcW = srcW * fovFraction;
-              const aspect = canvas.width / canvas.height;
-              const viewSrcH = Math.min(srcH, viewSrcW / aspect);
+            const centerYaw = ((yawRef.current % 360) + 360) % 360;
+            const pitchNorm = (pitchRef.current + 28) / 56; // 0..1 vertical look range
 
-              const normYaw = ((yawRef.current % 360) + 360) % 360;
-              const startX = (normYaw / 360) * srcW;
-              const pitchNorm = (pitchRef.current + 36) / 72;
-              const maxOffsetY = Math.max(0, srcH - viewSrcH);
-              const startY = Math.min(maxOffsetY, Math.max(0, (1 - pitchNorm) * maxOffsetY));
+            for (let i = 0; i < numStrips; i++) {
+              const ndcL = ((i / numStrips) * 2 - 1);
+              const ndcR = (((i + 1) / numStrips) * 2 - 1);
+              const ndcM = (ndcL + ndcR) * 0.5;
 
-              if (startX + viewSrcW <= srcW) {
-                ctx.drawImage(
-                  activeSource,
-                  startX,
-                  startY,
-                  viewSrcW,
-                  viewSrcH,
-                  0,
-                  0,
-                  canvas.width,
-                  canvas.height
-                );
+              const angL = Math.atan(ndcL * tanHalfFov);
+              const angR = Math.atan(ndcR * tanHalfFov);
+              const angM = (angL + angR) * 0.5;
+
+              // Rectilinear foreshortening so vertical architectural lines stay true to Street View 3D optics
+              const vFovScale = Math.min(
+                0.98,
+                (srcW * (fovDeg / 360) / canvasAspect / srcH) / Math.max(0.65, Math.cos(angM))
+              );
+              const sliceH = Math.max(8, srcH * vFovScale);
+              const maxOffY = Math.max(0, srcH - sliceH);
+              const sy = Math.min(maxOffY, Math.max(0, (1 - pitchNorm) * maxOffY));
+
+              const yawL = (centerYaw + (angL * 180) / Math.PI + 360) % 360;
+              const yawR = (centerYaw + (angR * 180) / Math.PI + 360) % 360;
+
+              let sx = (yawL / 360) * srcW;
+              let sw = ((yawR - yawL + 360) % 360) * (srcW / 360);
+              if (sw <= 0.5) sw = 1;
+
+              const dx = i * destStripW;
+              const dw = destStripW + 0.85; // sub-pixel seam overlap
+
+              if (sx + sw <= srcW) {
+                ctx.drawImage(source, sx, sy, sw, sliceH, dx, 0, dw, canvas.height);
               } else {
-                const firstW = srcW - startX;
-                const secondW = viewSrcW - firstW;
-                const firstDestW = (firstW / viewSrcW) * canvas.width;
-                ctx.drawImage(
-                  activeSource,
-                  startX,
-                  startY,
-                  firstW,
-                  viewSrcH,
-                  0,
-                  0,
-                  firstDestW,
-                  canvas.height
-                );
-                ctx.drawImage(
-                  activeSource,
-                  0,
-                  startY,
-                  secondW,
-                  viewSrcH,
-                  firstDestW,
-                  0,
-                  canvas.width - firstDestW,
-                  canvas.height
-                );
+                const firstW = srcW - sx;
+                const firstRatio = firstW / sw;
+                ctx.drawImage(source, sx, sy, firstW, sliceH, dx, 0, dw * firstRatio + 0.5, canvas.height);
+                const remW = sw - firstW;
+                ctx.drawImage(source, 0, sy, remW, sliceH, dx + dw * firstRatio, 0, dw * (1 - firstRatio) + 0.5, canvas.height);
               }
-            } else {
-              const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
-              grad.addColorStop(0, '#141311');
-              grad.addColorStop(1, '#292524');
-              ctx.fillStyle = grad;
-              ctx.fillRect(0, 0, canvas.width, canvas.height);
             }
+          } else {
+            const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+            grad.addColorStop(0, '#141311');
+            grad.addColorStop(1, '#292524');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
           }
         }
       }
@@ -531,27 +376,34 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
 
     rafId = window.requestAnimationFrame(renderFrame);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isPlaying, autoPan, isDragging, playbackSpeed, listing.reelVideoUrl]);
+  }, [listing.reelVideoUrl]);
 
-  const applyFov = (nextFov: number) => {
-    const clamped = Math.max(MIN_FOV, Math.min(MAX_FOV, nextFov));
+  const applyZoom = (nextZoom: number) => {
+    const clamped = Math.max(1, Math.min(4, Number(nextZoom.toFixed(2))));
     targetCameraRef.current = null;
-    fovRef.current = clamped;
-    setFovDeg(clamped);
+    zoomRef.current = clamped;
+    setZoomLevel(clamped);
   };
 
-  const stepZoomIn = () => applyFov(fovRef.current - 12);
-  const stepZoomOut = () => applyFov(fovRef.current + 12);
-  const resetView = () => {
-    const firstYaw = listing.facilities[0]?.yaw ?? 35;
-    targetCameraRef.current = { yaw: firstYaw, pitch: 0, fov: DEFAULT_FOV };
+  const stepZoomIn = () => applyZoom(zoomRef.current + 0.75);
+  const stepZoomOut = () => applyZoom(zoomRef.current - 0.75);
+
+  const handleDoubleClickZoom = () => {
+    const nextZoom = zoomRef.current > 1.5 ? 1 : 2.5;
+    targetCameraRef.current = { yaw: yawRef.current, pitch: pitchRef.current, zoom: nextZoom };
   };
 
-  const nudgeLook = (dYaw: number, dPitch: number) => {
-    targetCameraRef.current = {
-      yaw: (yawRef.current + dYaw + 360) % 360,
-      pitch: Math.max(-34, Math.min(34, pitchRef.current + dPitch)),
-    };
+  const handleScrub = (nextSec: number) => {
+    setCurrentSec(nextSec);
+    if (videoRef.current && listing.reelVideoUrl && videoRef.current.duration) {
+      videoRef.current.currentTime =
+        (nextSec / Math.max(1, listing.reelDurationSeconds)) * videoRef.current.duration;
+    } else {
+      // Smoothly map scrub position across full 360° room walkthrough when using dynamic 360° reel imagery
+      const scrubYaw = ((nextSec / Math.max(1, listing.reelDurationSeconds)) * 360 + (listing.facilities[0]?.yaw ?? 35)) % 360;
+      yawRef.current = scrubYaw;
+      setYaw(scrubYaw);
+    }
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -561,7 +413,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
     if (activePointersRef.current.size === 2) {
       const pts = Array.from(activePointersRef.current.values());
       pinchStartDistRef.current = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-      pinchStartFovRef.current = fovRef.current;
+      pinchStartZoomRef.current = zoomRef.current;
       setIsDragging(false);
     } else if (activePointersRef.current.size === 1) {
       setIsDragging(true);
@@ -576,7 +428,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
-      // ignore if capture fails
+      // ignore
     }
   };
 
@@ -588,8 +440,8 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
       const pts = Array.from(activePointersRef.current.values());
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
       if (dist > 10) {
-        const scale = pinchStartDistRef.current / dist;
-        applyFov(pinchStartFovRef.current * scale);
+        const scale = dist / pinchStartDistRef.current;
+        applyZoom(pinchStartZoomRef.current * scale);
       }
       return;
     }
@@ -597,9 +449,10 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
     if (!isDragging || !dragStartRef.current) return;
     const dx = e.clientX - dragStartRef.current.x;
     const dy = e.clientY - dragStartRef.current.y;
-    const sensitivity = fovRef.current / 520;
+    const fov = zoomToFov(zoomRef.current);
+    const sensitivity = fov / 500;
     const nextYaw = (dragStartRef.current.yaw - dx * sensitivity + 360) % 360;
-    const nextPitch = Math.max(-34, Math.min(34, dragStartRef.current.pitch + dy * (sensitivity * 0.65)));
+    const nextPitch = Math.max(-26, Math.min(26, dragStartRef.current.pitch + dy * (sensitivity * 0.6)));
     yawRef.current = nextYaw;
     pitchRef.current = nextPitch;
     setYaw(nextYaw);
@@ -624,18 +477,8 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
 
   const handleWheelZoom = (e: React.WheelEvent<HTMLCanvasElement>) => {
     e.preventDefault();
-    const delta = Math.sign(e.deltaY) * 6;
-    applyFov(fovRef.current + delta);
-  };
-
-  const handleDoubleClickZoom = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const relX = (e.clientX - rect.left) / Math.max(1, rect.width) - 0.5;
-    const relY = 0.5 - (e.clientY - rect.top) / Math.max(1, rect.height);
-    const targetYaw = (yawRef.current + relX * fovRef.current + 360) % 360;
-    const targetPitch = Math.max(-34, Math.min(34, pitchRef.current + relY * fovRef.current * 0.6));
-    const nextFov = fovRef.current > 36 ? Math.max(MIN_FOV, fovRef.current - 18) : DEFAULT_FOV;
-    targetCameraRef.current = { yaw: targetYaw, pitch: targetPitch, fov: nextFov };
+    const step = e.deltaY < 0 ? 0.35 : -0.35;
+    applyZoom(fovToZoom(zoomToFov(zoomRef.current)) + step);
   };
 
   const toggleFullscreen = () => {
@@ -664,27 +507,27 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
     setPlaybackSpeed((prev) => (prev === 1 ? 1.5 : prev === 1.5 ? 2 : 1));
   };
 
-  // Compute screen positions for compact [Pin No + Title] markers ONLY (zero description box inside video)
+  // ONLY Pin Number + Title projected onto the 360° video (NO description text)
+  const currentFov = zoomToFov(zoomLevel);
   const projectedPins = listing.facilities
     .map((pin) => {
       const centerYaw = ((yaw % 360) + 360) % 360;
-      const halfFov = fovDeg / 2;
+      const halfFov = currentFov / 2;
       const deltaYaw = ((pin.yaw - centerYaw + 540) % 360) - 180;
       const visible = Math.abs(deltaYaw) <= halfFov + 8;
-      const xPct = 50 + (deltaYaw / fovDeg) * 100;
-      const clampedPinPitch = Math.max(-24, Math.min(24, pin.pitch));
+      const xPct = 50 + (deltaYaw / currentFov) * 100;
+      const clampedPinPitch = Math.max(-22, Math.min(22, pin.pitch));
       const deltaPitch = clampedPinPitch - pitch;
-      const yPct = 50 - (deltaPitch / (fovDeg * 0.56)) * 100;
+      const yPct = 50 - (deltaPitch / (currentFov * 0.55)) * 100;
       return {
         pin,
         visible,
         xPct: Math.max(8, Math.min(88, xPct)),
-        yPct: Math.max(18, Math.min(70, yPct)),
+        yPct: Math.max(18, Math.min(72, yPct)),
       };
     })
     .filter((p) => p.visible);
 
-  const zoomFactor = fovToZoomFactor(fovDeg);
   const progressPct = (currentSec / Math.max(1, listing.reelDurationSeconds)) * 100;
 
   return (
@@ -692,12 +535,11 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
       ref={containerRef}
       className="relative w-full bg-stone-950 rounded-xl overflow-hidden border border-stone-800 select-none"
     >
-      {/* Hidden video element when developer supplied an equirectangular 360° video URL */}
+      {/* Hidden video element if developer supplied an equirectangular 360° MP4/WebM URL */}
       {listing.reelVideoUrl && (
         <video
           ref={videoRef}
           src={listing.reelVideoUrl}
-          crossOrigin="anonymous"
           loop
           muted
           playsInline
@@ -706,7 +548,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
         />
       )}
 
-      {/* Google-Maps-Style 360° View Viewport */}
+      {/* 360° Interactive Video Viewport */}
       <div className="relative w-full h-[460px] sm:h-[520px] lg:h-[580px]">
         <canvas
           ref={canvasRef}
@@ -721,47 +563,30 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
 
         {mediaError && (
           <div className="absolute inset-0 flex items-center justify-center bg-stone-900/90 text-stone-300 text-sm">
-            Unable to render 360° view stream for {listing.title}.
+            Unable to load 360° stream.
           </div>
         )}
 
-        {/* Top Contrast Scrim & Google-Maps-style 360° HUD */}
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/75 via-black/30 to-transparent" />
-        <div className="absolute top-4 left-4 right-4 flex flex-wrap items-center justify-between gap-3 pointer-events-none">
-          <div className="pointer-events-auto flex items-center gap-3 bg-stone-950/75 backdrop-blur-md text-white px-3.5 py-2 rounded-lg border border-white/15">
-            <button
-              type="button"
-              onClick={resetView}
-              title="Reset 360° heading & 1x zoom"
-              className="w-8 h-8 rounded-full bg-white/10 hover:bg-emerald-700/80 flex items-center justify-center transition-colors shrink-0"
-              aria-label="Reset 360 compass heading"
-            >
-              <Compass
-                className="w-4 h-4 text-emerald-400 transition-transform duration-150"
-                style={{ transform: `rotate(${-yaw}deg)` }}
-              />
-            </button>
-            <div className="text-xs leading-tight">
-              <div className="font-semibold tracking-tight flex items-center gap-2">
-                <span>Google-Style 360° View</span>
-                <span className="font-mono text-[11px] bg-emerald-700/85 px-1.5 py-0.5 rounded text-white tabular-nums">
-                  {zoomFactor.toFixed(1)}x Zoom
-                </span>
-              </div>
-              <div className="text-stone-300 font-mono tabular-nums text-[11px]">
-                Drag to look 360° · Scroll, Pinch or +/− to Zoom clearly · {Math.round(yaw)}°
-              </div>
-            </div>
-          </div>
-
-          <div className="pointer-events-auto hidden sm:flex items-center gap-2 bg-stone-950/75 backdrop-blur-md text-white px-3 py-1.5 rounded-lg border border-white/15 text-xs font-mono tabular-nums">
-            <span>{listing.streetAddress || listing.city}</span>
-            <span aria-hidden="true">·</span>
-            <span>{formatTimecode(listing.reelDurationSeconds)}</span>
-          </div>
+        {/* Icon-Only Top Drag & 360° Compass Badge (no instructional text) */}
+        <div className="absolute top-4 left-4 flex items-center gap-2 pointer-events-none">
+          <button
+            type="button"
+            onClick={() => {
+              targetCameraRef.current = { yaw: listing.facilities[0]?.yaw ?? 35, pitch: 0, zoom: 1 };
+            }}
+            aria-label="Reset 360 view"
+            className="pointer-events-auto flex items-center gap-2 bg-stone-950/80 backdrop-blur-md text-white px-3 py-2 rounded-lg border border-white/20 hover:bg-emerald-800/80 transition-colors"
+          >
+            <Compass
+              className="w-4 h-4 text-emerald-400 transition-transform duration-150"
+              style={{ transform: `rotate(${-yaw}deg)` }}
+            />
+            <span className="font-mono text-xs font-bold tabular-nums">360°</span>
+            <Hand className="w-4 h-4 text-stone-200" />
+          </button>
         </div>
 
-        {/* ONLY Pin Number + Title displayed in video — NO pin descriptions in video */}
+        {/* ONLY Pin Number + Title in Video — NO pin descriptions anywhere inside video */}
         {projectedPins.map(({ pin, xPct, yPct }) => {
           const isSelected = activePinNumber === pin.pinNumber;
           return (
@@ -783,121 +608,18 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
               <span className="w-5 h-5 rounded bg-white text-stone-950 font-mono font-bold text-[11px] flex items-center justify-center shrink-0 tabular-nums">
                 {pin.pinNumber}
               </span>
-              <span className="max-w-[150px] truncate whitespace-nowrap">{pin.title}</span>
+              <span className="max-w-[160px] truncate whitespace-nowrap">{pin.title}</span>
             </button>
           );
         })}
 
-        {/* Google-Maps-Style Directional Navigation Pad & Dedicated Clear Zoom Stack */}
-        <div className="absolute left-4 bottom-24 z-20 flex flex-col gap-2.5">
-          {/* Interactive Look-Around D-Pad */}
-          <div className="bg-stone-950/80 backdrop-blur-md border border-white/20 rounded-xl p-1.5 grid grid-cols-3 gap-0.5 w-[108px] text-white shadow-lg">
-            <div />
-            <button
-              type="button"
-              onClick={() => nudgeLook(0, 14)}
-              aria-label="Look up in 360 view"
-              className="h-8 rounded-md hover:bg-white/20 flex items-center justify-center transition-colors"
-            >
-              <ArrowUp className="w-3.5 h-3.5" />
-            </button>
-            <div />
-            <button
-              type="button"
-              onClick={() => nudgeLook(-28, 0)}
-              aria-label="Rotate left in 360 view"
-              className="h-8 rounded-md hover:bg-white/20 flex items-center justify-center transition-colors"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={resetView}
-              aria-label="Reset 360 view"
-              title="Reset center & 1x zoom"
-              className="h-8 rounded-md bg-emerald-700/85 hover:bg-emerald-600 flex items-center justify-center transition-colors text-[10px] font-mono font-bold"
-            >
-              360°
-            </button>
-            <button
-              type="button"
-              onClick={() => nudgeLook(28, 0)}
-              aria-label="Rotate right in 360 view"
-              className="h-8 rounded-md hover:bg-white/20 flex items-center justify-center transition-colors"
-            >
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-            <div />
-            <button
-              type="button"
-              onClick={() => nudgeLook(0, -14)}
-              aria-label="Look down in 360 view"
-              className="h-8 rounded-md hover:bg-white/20 flex items-center justify-center transition-colors"
-            >
-              <ArrowDown className="w-3.5 h-3.5" />
-            </button>
-            <div />
-          </div>
-
-          {/* Crisp Google-Maps Zoom Bar (+ / Slider / - / 1x) */}
-          <div className="bg-stone-950/85 backdrop-blur-md border border-white/20 rounded-xl px-2.5 py-2 flex items-center gap-2 text-white shadow-lg">
-            <button
-              type="button"
-              onClick={stepZoomOut}
-              disabled={fovDeg >= MAX_FOV - 1}
-              aria-label="Zoom out"
-              title="Zoom out (-)"
-              className="w-9 h-9 rounded-lg bg-white/10 hover:bg-white/25 disabled:opacity-35 flex items-center justify-center transition-colors"
-            >
-              <ZoomOut className="w-4 h-4" />
-            </button>
-            <div className="flex flex-col items-center gap-1 min-w-[84px]">
-              <input
-                type="range"
-                min={1}
-                max={4.5}
-                step={0.1}
-                value={zoomFactor}
-                onChange={(e) => applyFov(zoomFactorToFov(Number(e.target.value)))}
-                aria-label="360 view optical zoom slider"
-                className="w-20 h-1.5 accent-emerald-500 cursor-pointer"
-              />
-              <span className="text-[10px] font-mono text-emerald-300 tabular-nums">
-                {zoomFactor.toFixed(1)}x Clear Zoom
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={stepZoomIn}
-              disabled={fovDeg <= MIN_FOV + 1}
-              aria-label="Zoom in clearly"
-              title="Zoom in (+)"
-              className="w-9 h-9 rounded-lg bg-emerald-700 hover:bg-emerald-600 disabled:opacity-35 flex items-center justify-center transition-colors"
-            >
-              <ZoomIn className="w-4 h-4" />
-            </button>
-            {zoomFactor > 1.2 && (
-              <button
-                type="button"
-                onClick={resetView}
-                aria-label="Reset zoom to 1x"
-                title="Reset 1x"
-                className="h-9 px-2 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-mono flex items-center gap-1"
-              >
-                <RotateCcw className="w-3 h-3" />
-                <span>1x</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Right Vertical Action Rail */}
+        {/* Right Vertical Social Action Rail */}
         <div className="absolute right-3 bottom-24 z-20 flex flex-col items-center gap-3">
           <button
             type="button"
             onClick={onToggleLike}
             className="flex flex-col items-center gap-1 group"
-            aria-label="Like 360 tour"
+            aria-label="Like 360 video"
           >
             <span
               className={`w-11 h-11 rounded-full flex items-center justify-center border transition-colors ${
@@ -917,7 +639,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
             type="button"
             onClick={onJumpToComments}
             className="flex flex-col items-center gap-1 group"
-            aria-label="View tour comments"
+            aria-label="Comments"
           >
             <span className="w-11 h-11 rounded-full bg-black/65 border border-white/20 text-white group-hover:bg-black/85 flex items-center justify-center transition-colors">
               <MessageSquare className="w-5 h-5" />
@@ -931,7 +653,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
             type="button"
             onClick={onOpenRating}
             className="flex flex-col items-center gap-1 group"
-            aria-label="Rate property"
+            aria-label="Rating"
           >
             <span className="w-11 h-11 rounded-full bg-black/65 border border-white/20 text-amber-300 group-hover:bg-black/85 flex items-center justify-center transition-colors">
               <Star className="w-5 h-5 fill-current" />
@@ -945,7 +667,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
             type="button"
             onClick={onToggleSave}
             className="flex flex-col items-center gap-1 group"
-            aria-label="Save apartment"
+            aria-label="Save property"
           >
             <span
               className={`w-11 h-11 rounded-full flex items-center justify-center border transition-colors ${
@@ -963,7 +685,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
             type="button"
             onClick={handleShare}
             className="flex flex-col items-center gap-1 group"
-            aria-label="Share 360 tour link"
+            aria-label="Share"
           >
             <span className="w-11 h-11 rounded-full bg-black/65 border border-white/20 text-white group-hover:bg-black/85 flex items-center justify-center transition-colors">
               <Share2 className="w-5 h-5" />
@@ -972,7 +694,7 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
           </button>
         </div>
 
-        {/* Clean Bottom Scrubber & Playback Controls */}
+        {/* Bottom Timeline & Playback Controls */}
         <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/65 to-transparent pt-8 pb-3.5 px-4 z-20">
           <div className="relative mb-3 flex items-center">
             <input
@@ -980,8 +702,8 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
               min={0}
               max={listing.reelDurationSeconds}
               value={currentSec}
-              onChange={(e) => setCurrentSec(Number(e.target.value))}
-              aria-label="360 view timeline"
+              onChange={(e) => handleScrub(Number(e.target.value))}
+              aria-label="360 video timeline"
               className="w-full h-1.5 bg-white/25 rounded-lg appearance-none cursor-pointer accent-emerald-500"
             />
             <div
@@ -995,10 +717,10 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
               <button
                 type="button"
                 onClick={() => setIsPlaying((p) => !p)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 transition-colors font-medium whitespace-nowrap"
+                aria-label={isPlaying ? 'Pause 360 video' : 'Play 360 video'}
+                className="flex items-center justify-center w-9 h-9 rounded-lg bg-white/15 hover:bg-white/25 transition-colors"
               >
-                {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                <span>{isPlaying ? 'Pause' : 'Play'}</span>
+                {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
               </button>
 
               <span className="font-mono tabular-nums text-stone-200">
@@ -1007,32 +729,54 @@ export const Panorama360ReelPlayer: React.FC<Panorama360ReelPlayerProps> = ({
 
               <button
                 type="button"
-                onClick={() => setAutoPan((a) => !a)}
-                className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border transition-colors whitespace-nowrap ${
-                  autoPan
-                    ? 'bg-emerald-700/80 border-emerald-400 text-white'
+                onClick={() => setAutoRotate((a) => !a)}
+                aria-label="Toggle auto 360 rotation"
+                className={`flex items-center gap-1 px-2.5 h-9 rounded-lg border transition-colors ${
+                  autoRotate
+                    ? 'bg-emerald-700/85 border-emerald-400 text-white'
                     : 'bg-white/10 border-white/20 text-stone-300'
                 }`}
               >
                 <RotateCw className="w-3.5 h-3.5" />
-                <span>Auto-Rotate 360°</span>
+                <span className="font-mono text-xs">360°</span>
               </button>
             </div>
 
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={cycleSpeed}
-                className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 font-mono tabular-nums transition-colors whitespace-nowrap"
+                onClick={stepZoomOut}
+                disabled={zoomLevel <= 1}
+                aria-label="Zoom out"
+                className="w-9 h-9 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-35 transition-colors flex items-center justify-center"
               >
-                {playbackSpeed}x Speed
+                <ZoomOut className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={stepZoomIn}
+                disabled={zoomLevel >= 4}
+                aria-label="Zoom in"
+                className="w-9 h-9 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-35 transition-colors flex items-center justify-center"
+              >
+                <ZoomIn className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={cycleSpeed}
+                aria-label="Playback speed"
+                className="px-2.5 h-9 rounded-lg bg-white/10 hover:bg-white/20 font-mono tabular-nums transition-colors"
+              >
+                {playbackSpeed}x
               </button>
 
               <button
                 type="button"
                 onClick={toggleFullscreen}
-                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition-colors"
-                aria-label="Toggle fullscreen 360 view"
+                className="w-9 h-9 rounded-lg bg-white/10 hover:bg-white/20 transition-colors flex items-center justify-center"
+                aria-label="Fullscreen"
               >
                 {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
               </button>

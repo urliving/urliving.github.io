@@ -1,13 +1,41 @@
 import { Developer, Listing } from '../types/marketplace';
+import imgPenthouse from '../assets/images/panoramic_penthouse_living_1797427763742.jpg';
+import imgLoft from '../assets/images/panoramic_skyline_loft_1797427768098.jpg';
+import imgGarden from '../assets/images/panoramic_garden_residence_1797427768980.jpg';
+import imgRooftop from '../assets/images/panoramic_rooftop_amenities_1797427767626.jpg';
+import imgTowerVanguard from '../assets/images/tower_exterior_vanguard_1797427769088.jpg';
+import imgTowerSolstice from '../assets/images/tower_exterior_solstice_1797427770501.jpg';
+import imgBusinessOffice from '../assets/images/panoramic_business_office_1797429436359.jpg';
+import imgModernHouse from '../assets/images/panoramic_modern_house_1797429436745.jpg';
 
-export const IMG_PENTHOUSE = '/src/assets/images/panoramic_penthouse_living_1797427763742.jpg';
-export const IMG_LOFT = '/src/assets/images/panoramic_skyline_loft_1797427768098.jpg';
-export const IMG_GARDEN = '/src/assets/images/panoramic_garden_residence_1797427768980.jpg';
-export const IMG_ROOFTOP = '/src/assets/images/panoramic_rooftop_amenities_1797427767626.jpg';
-export const IMG_TOWER_VANGUARD = '/src/assets/images/tower_exterior_vanguard_1797427769088.jpg';
-export const IMG_TOWER_SOLSTICE = '/src/assets/images/tower_exterior_solstice_1797427770501.jpg';
-export const IMG_BUSINESS_OFFICE = '/src/assets/images/panoramic_business_office_1797429436359.jpg';
-export const IMG_MODERN_HOUSE = '/src/assets/images/panoramic_modern_house_1797429436745.jpg';
+export const IMG_PENTHOUSE = imgPenthouse;
+export const IMG_LOFT = imgLoft;
+export const IMG_GARDEN = imgGarden;
+export const IMG_ROOFTOP = imgRooftop;
+export const IMG_TOWER_VANGUARD = imgTowerVanguard;
+export const IMG_TOWER_SOLSTICE = imgTowerSolstice;
+export const IMG_BUSINESS_OFFICE = imgBusinessOffice;
+export const IMG_MODERN_HOUSE = imgModernHouse;
+
+const ASSET_FILENAME_MAP: Record<string, string> = {
+  'panoramic_penthouse_living_1797427763742.jpg': imgPenthouse,
+  'panoramic_skyline_loft_1797427768098.jpg': imgLoft,
+  'panoramic_garden_residence_1797427768980.jpg': imgGarden,
+  'panoramic_rooftop_amenities_1797427767626.jpg': imgRooftop,
+  'tower_exterior_vanguard_1797427769088.jpg': imgTowerVanguard,
+  'tower_exterior_solstice_1797427770501.jpg': imgTowerSolstice,
+  'panoramic_business_office_1797429436359.jpg': imgBusinessOffice,
+  'panoramic_modern_house_1797429436745.jpg': imgModernHouse,
+};
+
+export function resolveMediaAssetUrl(url: string): string {
+  if (!url) return imgPenthouse;
+  const match = url.match(/([a-zA-Z0-9_]+\.jpg)$/);
+  if (match && ASSET_FILENAME_MAP[match[1]]) {
+    return ASSET_FILENAME_MAP[match[1]];
+  }
+  return url;
+}
 
 export const SEED_DEVELOPERS: Developer[] = [
   {
