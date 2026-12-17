@@ -51,10 +51,10 @@ interface DevelopersDirectoryViewProps {
 }
 
 const PANORAMA_PRESETS = [
-  { label: 'Skyline Penthouse Panorama', url: IMG_PENTHOUSE },
-  { label: 'Waterfront Double Loft Panorama', url: IMG_LOFT },
-  { label: 'Biophilic Sky Garden Panorama', url: IMG_GARDEN },
-  { label: 'Rooftop Infinity Pool & Sky Club', url: IMG_ROOFTOP },
+  { label: 'Skyline Penthouse 360° View', url: IMG_PENTHOUSE },
+  { label: 'Waterfront Double Loft 360° View', url: IMG_LOFT },
+  { label: 'Biophilic Sky Garden 360° View', url: IMG_GARDEN },
+  { label: 'Rooftop Infinity Pool & Sky Club 360° View', url: IMG_ROOFTOP },
 ];
 
 const HERO_PRESETS = [
@@ -173,7 +173,7 @@ export const DevelopersDirectoryView: React.FC<DevelopersDirectoryViewProps> = (
   const [reelMinutes, setReelMinutes] = useState(8);
   const [reelVideoUrl, setReelVideoUrl] = useState('');
   const [reelDescription, setReelDescription] = useState(
-    'Complete 360-degree panorama walkthrough showcasing structural finishes, acoustic glazing, and all pinned resident facilities.'
+    'Complete 360-degree interactive walkthrough showcasing structural finishes, acoustic glazing, and zoom-ready resident spaces.'
   );
   const [facilities, setFacilities] = useState<FacilityPin[]>([
     {
@@ -339,7 +339,7 @@ export const DevelopersDirectoryView: React.FC<DevelopersDirectoryViewProps> = (
     setPublishFeedback(null);
     try {
       await onPublishListing(newListing, devObj);
-      setPublishFeedback('Listing & 360° Panorama Reel published live!');
+      setPublishFeedback('Listing & 360° Interactive View published live!');
       setShowStudio(false);
     } catch (err) {
       setPublishFeedback(err instanceof Error ? err.message : 'Failed to publish listing.');
@@ -915,7 +915,7 @@ export const DevelopersDirectoryView: React.FC<DevelopersDirectoryViewProps> = (
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  360° Panorama Preset
+                  360° View Environment Preset
                 </label>
                 <select
                   value={panoramaImage}

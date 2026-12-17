@@ -115,7 +115,7 @@ export const SEED_LISTINGS: Listing[] = [
     panoramaImage: IMG_PENTHOUSE,
     reelDurationSeconds: 518, // 08:38
     reelDescription:
-      'Complete 8-minute 38-second 360-degree continuous walkthrough of Unit PH-42B at Horizon Tower by Vanguard Urban Group. Spin freely around the triple-exposure living salon, monolithic travertine island, acoustic curtain-wall glazing, private elevator foyer, and level-48 resident sky club. Every accommodation facility below is pinned inside the 360 viewport with direct chapter jumps.',
+      'Complete 8-minute 38-second 360-degree interactive walkthrough of Unit PH-42B at Horizon Tower by Vanguard Urban Group. Spin freely 360° and zoom clearly into the triple-exposure living salon, monolithic travertine island, acoustic curtain-wall glazing, private elevator foyer, and level-48 resident sky club using the highlight selector below.',
     facilities: [
       {
         pinNumber: 1,
@@ -454,7 +454,7 @@ export const SEED_LISTINGS: Listing[] = [
     panoramaImage: IMG_ROOFTOP,
     reelDurationSeconds: 540, // 09:00
     reelDescription:
-      '9-minute 360-degree twilight panorama reel showcasing Penthouse 8P and direct elevator access to the Brickell Sky Deck Infinity Pool & Glass Resident Lounge by Solstice Architectural Builders.',
+      '9-minute 360-degree twilight interactive view showcasing Penthouse 8P and direct elevator access to the Brickell Sky Deck Infinity Pool & Glass Resident Lounge by Solstice Architectural Builders.',
     facilities: [
       {
         pinNumber: 1,
@@ -876,7 +876,7 @@ export const SEED_LISTINGS: Listing[] = [
     panoramaImage: IMG_ROOFTOP,
     reelDurationSeconds: 390, // 06:30
     reelDescription:
-      '6-minute 30-second 360-degree panorama video reel for Suite 18C at Apex 360 Riverwalk. Ideal for corporate relocation or rent-to-own equity credits with full access to the rooftop sky pool.',
+      '6-minute 30-second 360-degree interactive view for Suite 18C at Apex 360 Riverwalk. Ideal for corporate relocation or rent-to-own equity credits with zoom-ready inspection of the rooftop sky pool.',
     facilities: [
       {
         pinNumber: 1,

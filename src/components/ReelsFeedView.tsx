@@ -216,8 +216,8 @@ export const ReelsFeedView: React.FC<ReelsFeedViewProps> = ({
                   onClick={() => onSelectListing(item)}
                   className={`min-w-[260px] lg:min-w-0 w-full text-left rounded-xl border p-3 transition-colors ${
                     isActive
-                      ? 'bg-teal-50/70 border-teal-700'
-                      : 'bg-white border-slate-200 hover:border-slate-300'
+                      ? 'bg-emerald-50/70 border-emerald-700'
+                      : 'bg-white border-stone-200 hover:border-stone-300'
                   }`}
                 >
                   <div className="flex gap-3 items-start">
@@ -444,26 +444,26 @@ export const ReelsFeedView: React.FC<ReelsFeedViewProps> = ({
               </div>
             </div>
 
-            {/* Sub-tabs for Facilities Index, Past Sales/Rent History, and Ratings & Comments */}
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit">
+            {/* Sub-tabs for 360° Highlights, Past Sales/Rent History, and Ratings & Comments */}
+            <div className="flex items-center gap-1 p-1 bg-stone-100 rounded-lg w-fit">
               <button
                 type="button"
                 onClick={() => setActiveTab('facilities')}
                 className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                   activeTab === 'facilities'
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-stone-900 shadow-sm'
+                    : 'text-stone-600 hover:text-stone-900'
                 }`}
               >
-                Pinned Facilities ({selectedListing.facilities.length})
+                360° Tour Highlights ({selectedListing.facilities.length})
               </button>
               <button
                 type="button"
                 onClick={() => setActiveTab('history')}
                 className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                   activeTab === 'history'
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-stone-900 shadow-sm'
+                    : 'text-stone-600 hover:text-stone-900'
                 }`}
               >
                 Sold &amp; Rented History ({selectedListing.soldCount + selectedListing.rentedCount})
@@ -473,15 +473,15 @@ export const ReelsFeedView: React.FC<ReelsFeedViewProps> = ({
                 onClick={() => setActiveTab('comments')}
                 className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                   activeTab === 'comments'
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-stone-900 shadow-sm'
+                    : 'text-stone-600 hover:text-stone-900'
                 }`}
               >
                 Ratings &amp; Comments ({selectedListing.commentsCount})
               </button>
             </div>
 
-            {/* Tab 1: Pinned Accommodation Facilities in Video Description */}
+            {/* Tab 1: Accommodation Highlights Below Video (zero pins inside video) */}
             {activeTab === 'facilities' && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {selectedListing.facilities.map((pin) => {
@@ -493,25 +493,25 @@ export const ReelsFeedView: React.FC<ReelsFeedViewProps> = ({
                       onClick={() => handlePinSelect(pin)}
                       className={`text-left p-4 rounded-xl border transition-colors ${
                         isActive
-                          ? 'bg-teal-50/70 border-teal-700'
-                          : 'bg-white border-slate-200 hover:border-slate-300'
+                          ? 'bg-emerald-50/70 border-emerald-700'
+                          : 'bg-white border-stone-200 hover:border-stone-300'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-2.5">
-                          <span className="w-7 h-7 rounded-lg bg-slate-900 text-white font-mono text-xs font-bold flex items-center justify-center shrink-0 tabular-nums">
-                            #{pin.pinNumber}
+                          <span className="w-7 h-7 rounded-lg bg-stone-900 text-white font-mono text-xs font-bold flex items-center justify-center shrink-0 tabular-nums">
+                            {String(pin.pinNumber).padStart(2, '0')}
                           </span>
                           <div>
-                            <h3 className="text-sm font-semibold text-slate-900">{pin.title}</h3>
-                            <div className="text-xs text-slate-500">
-                              {pin.category} · Jump to {formatTimecode(pin.timestampSec)}
+                            <h3 className="text-sm font-semibold text-stone-900">{pin.title}</h3>
+                            <div className="text-xs text-stone-500">
+                              {pin.category} · Rotate 360° &amp; Jump ({formatTimecode(pin.timestampSec)})
                             </div>
                           </div>
                         </div>
-                        <ChevronRight className="w-4 h-4 text-slate-400 shrink-0 mt-1" />
+                        <ChevronRight className="w-4 h-4 text-stone-400 shrink-0 mt-1" />
                       </div>
-                      <p className="text-xs text-slate-600 mt-2.5 leading-relaxed">{pin.description}</p>
+                      <p className="text-xs text-stone-600 mt-2.5 leading-relaxed">{pin.description}</p>
                     </button>
                   );
                 })}
