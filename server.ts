@@ -11,6 +11,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 
+let audioAiSingleton: GoogleGenAI | null = null;
+
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
@@ -20,6 +22,22 @@ function getGeminiClient(): GoogleGenAI {
     apiKey,
     httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
   });
+}
+
+// Audio transcription and TTS require v1beta (SDK 3.0+ defaults to v1).
+function getAudioGeminiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    throw new Error('GEMINI_API_KEY is not configured in Settings > Secrets.');
+  }
+  if (!audioAiSingleton) {
+    audioAiSingleton = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return audioAiSingleton;
 }
 
 function getErrorStatus(err: unknown): { status: number; message: string } {
@@ -52,7 +70,7 @@ async function startServer() {
     if (origin && allowedOrigins.has(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     }
     if (req.method === 'OPTIONS') {
@@ -83,6 +101,7 @@ async function startServer() {
         userContext?: {
           displayName?: string;
           isAuthenticated?: boolean;
+          preferredLanguageName?: string;
         };
       };
 
@@ -105,17 +124,21 @@ async function startServer() {
         ? `Authenticated user: ${body.userContext.displayName || 'Member'}.`
         : 'Guest visitor (not yet signed in with Google).';
 
+      const langInstruction = body?.userContext?.preferredLanguageName
+        ? `Respond in ${body.userContext.preferredLanguageName} unless the customer explicitly writes/speaks in another language.`
+        : '';
+
       const systemInstruction = `You are the 24/7 AI Customer Care Concierge for living.com, a unified building & construction company real estate marketplace covering two primary categories:
 - Residential Purpose: Apartments, Flats, and Houses (townhomes/villas linked to residential developments).
 - Business Purpose: Commercial Buildings, Office Suites, and Retail/Mixed-Use Hubs.
 
 Key platform policies & workflows you assist with accurately:
 1. 360° Video Reels: Every residential or business property features a 5 to 15 minute interactive 360° panorama tour with numbered pinned accommodation/building facilities (#1..#N), star ratings, comments, likes, and sold/rented historical records.
-2. AI Robot Freelance Brokers & Company Agent Handover: On living.com, Freelance Brokers are 24/7 AI Robot Brokers that carry pre-visit inquiries, pricing comparisons, offer prep, and document readiness. Once a buyer schedules a site visit, the AI Robot Broker automatically hands over the entire dossier and conversation to the Construction Company Agent.
-3. Buyer Eligibility & Double Verification Gate: Before scheduling any site visit, buyers must pass a two-step check: (a) Soft-Copy Document Eligibility Test (Government ID, Income/Tax proof, Bank/Pre-approval funds), followed by (b) Double Verification by the Construction Company Agent with the relevant Government Institutes (Civil/ID Registry, Tax Authority, Land & Lien Bureau).
+2. AI Robot Freelance Brokers & Company Agent Handover: On living.com, Freelance Brokers are 24/7 AI Robot Brokers that carry pre-visit inquiries, pricing comparisons, offer prep, and document readiness. Once a buyer schedules a site visit, the AI Robot Broker automatically hands over the entire dossier and conversation to the Construction Company Agent. Also users can hire an optional Human Broker at a 1.5% fixed fee for manual discount bargaining.
+3. Buyer Eligibility & Double Verification Gate: Before buying or booking a site visit, buyers choose Full Payment, Installment Plan, or Country-Matched Bank Loan, submit soft-copy documents, and verify with local Government Institutes.
 4. Payments & Legal: Supports Wire/ACH, Stripe, Wise, PayPal, Revolut, Apple Pay, and USDC Escrow, with automated legal agreements, e-signatures, and post-closing Property Management tickets.
 
-Keep answers concise, clear, warm, and actionable (2–4 sentences or short steps). Never invent fake personal credentials.`;
+Keep answers concise, clear, warm, spoken-friendly (easy to understand when read aloud), and actionable (2-4 sentences). ${langInstruction} Never invent fake personal credentials.`;
 
       const promptInput = `Context: ${listingInfo} ${userInfo}\n\nConversation:\n${recentTurns.join('\n')}\n\nProvide the next helpful Support AI reply:`;
 
@@ -154,6 +177,7 @@ Keep answers concise, clear, warm, and actionable (2–4 sentences or short step
         buyerMessage?: string;
         messageType?: string;
         eligibilityStatus?: string;
+        preferredLanguageName?: string;
         history?: Array<{ senderRole: string; senderName: string; text: string }>;
       };
 
@@ -168,9 +192,13 @@ Keep answers concise, clear, warm, and actionable (2–4 sentences or short step
         .map((m) => `${m.senderName} (${m.senderRole}): ${String(m.text || '').slice(0, 600)}`)
         .join('\n');
 
+      const langNote = body?.preferredLanguageName
+        ? `Reply in ${body.preferredLanguageName} unless the buyer used a different language.`
+        : '';
+
       const systemInstruction = `You are "${body?.brokerName || 'Marcus Sterling · AI Robot Broker'}", an autonomous AI Robot Freelance Broker on living.com.
-Your job: Carry the buyer's pre-visit negotiation, answer pricing/financing questions, evaluate offers against the asking price ($${body?.askingPrice || 0}), and remind the buyer that once they complete Soft-Copy Eligibility + Government Institute Double Verification and schedule a Site Visit, you will seamlessly hand over the deal to Construction Company Agent "${body?.companyAgentName || 'the Developer Agent'}".
-Respond professionally, concisely, and constructively in JSON.`;
+Your job: Carry the buyer's pre-visit negotiation, answer pricing/financing questions (Full Payment, Installment, or Bank Loan), evaluate offers against the asking price ($${body?.askingPrice || 0}), and remind the buyer that once they complete Soft-Copy Eligibility + Government Institute Double Verification or escalate manually, the Construction Company Agent takes over (and a Human Broker can be hired at a 1.5% fixed fee for manual discount bargaining).
+${langNote} Respond professionally, concisely, spoken-friendly, and constructively in JSON.`;
 
       const promptInput = `Property: ${body?.listingTitle || ''} by ${body?.developerName || ''} (Ask: $${body?.askingPrice || 0}, Rent: $${body?.monthlyRent || 0}/mo).
 Current Eligibility Gate Status: ${body?.eligibilityStatus || 'Not Started'}.
@@ -357,12 +385,13 @@ Rules for evaluation:
     }
   });
 
-  // 4. Community WhatsApp Group & Email Newsletter/Ads Subscription (Permission-gated)
+  // 4. Community WhatsApp Group & Email Newsletter/Ads Subscription (Permission-gated + Role Dropdown)
   app.post('/api/community/subscribe', (req: Request, res: Response) => {
     const body = req.body as {
       fullName?: string;
       email?: string;
       whatsappNumber?: string;
+      memberPosition?: string;
       preferredCategory?: string;
       whatsappGroupOptIn?: boolean;
       newsletterOptIn?: boolean;
@@ -372,6 +401,7 @@ Rules for evaluation:
     const fullName = String(body?.fullName || '').trim().slice(0, 120);
     const email = String(body?.email || '').trim().toLowerCase().slice(0, 160);
     const whatsappNumber = String(body?.whatsappNumber || '').trim().slice(0, 40);
+    const memberPosition = String(body?.memberPosition || 'Buyer').trim().slice(0, 80) || 'Buyer';
     const preferredCategory =
       body?.preferredCategory === 'Residential' ||
       body?.preferredCategory === 'Business' ||
@@ -410,13 +440,167 @@ Rules for evaluation:
       fullName: fullName || email.split('@')[0],
       email,
       whatsappNumber,
+      memberPosition,
       preferredCategory,
       whatsappGroupOptIn,
       newsletterOptIn,
       adsOptIn,
       activeChannels,
+      recommendedMembershipTier:
+        memberPosition === 'Building Company Agent' || memberPosition === 'Manager'
+          ? 'platinum'
+          : 'gold',
       whatsappGroupInviteUrl: 'https://chat.whatsapp.com/LivingComOfficialAlerts',
       enrolledAt: new Date().toISOString(),
+    });
+  });
+
+  // 4b. Dynamic Role / Position Directory (Built-in + Backend Manual Additions)
+  interface StoredPosition {
+    id: string;
+    title: string;
+    category: 'Client' | 'Brokerage' | 'Developer & Ops' | 'Custom Backend';
+    isBuiltIn: boolean;
+    addedBy?: string;
+    createdAt: string;
+  }
+
+  const BUILTIN_POSITIONS: StoredPosition[] = [
+    { id: 'pos-buyer', title: 'Buyer', category: 'Client', isBuiltIn: true, createdAt: '2026-01-01T00:00:00.000Z' },
+    { id: 'pos-broker', title: 'Broker', category: 'Brokerage', isBuiltIn: true, createdAt: '2026-01-01T00:00:00.000Z' },
+    { id: 'pos-rental-payer', title: 'Rental Payer', category: 'Client', isBuiltIn: true, createdAt: '2026-01-01T00:00:00.000Z' },
+    { id: 'pos-rental-giver', title: 'Rental Giver', category: 'Client', isBuiltIn: true, createdAt: '2026-01-01T00:00:00.000Z' },
+    { id: 'pos-builder-agent', title: 'Building Company Agent', category: 'Developer & Ops', isBuiltIn: true, createdAt: '2026-01-01T00:00:00.000Z' },
+    { id: 'pos-manager', title: 'Manager', category: 'Developer & Ops', isBuiltIn: true, createdAt: '2026-01-01T00:00:00.000Z' },
+    { id: 'pos-architect', title: 'Architect & Engineer', category: 'Developer & Ops', isBuiltIn: true, createdAt: '2026-01-01T00:00:00.000Z' },
+    { id: 'pos-investor', title: 'Real Estate Investor', category: 'Client', isBuiltIn: true, createdAt: '2026-01-01T00:00:00.000Z' },
+    { id: 'pos-legal', title: 'Legal & Escrow Officer', category: 'Developer & Ops', isBuiltIn: true, createdAt: '2026-01-01T00:00:00.000Z' },
+  ];
+
+  const dataDir = path.resolve(__dirname, '.living_data');
+  const positionsFile = path.join(dataDir, 'positions.json');
+
+  const readCustomPositions = (): StoredPosition[] => {
+    try {
+      if (!fs.existsSync(positionsFile)) return [];
+      const raw = fs.readFileSync(positionsFile, 'utf-8');
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const writeCustomPositions = (items: StoredPosition[]) => {
+    try {
+      if (!fs.existsSync(dataDir)) {
+        fs.mkdirSync(dataDir, { recursive: true });
+      }
+      fs.writeFileSync(positionsFile, JSON.stringify(items, null, 2), 'utf-8');
+    } catch {
+      // Ignore read-only filesystem edge cases gracefully
+    }
+  };
+
+  app.get('/api/positions', (_req: Request, res: Response) => {
+    const custom = readCustomPositions();
+    res.json({ positions: [...BUILTIN_POSITIONS, ...custom] });
+  });
+
+  app.post('/api/positions', (req: Request, res: Response) => {
+    const body = req.body as {
+      title?: string;
+      category?: StoredPosition['category'];
+      addedBy?: string;
+    };
+    const title = String(body?.title || '').trim().slice(0, 80);
+    if (title.length < 2) {
+      res.status(400).json({ error: 'Position title must be at least 2 characters.' });
+      return;
+    }
+
+    const custom = readCustomPositions();
+    const combined = [...BUILTIN_POSITIONS, ...custom];
+    const duplicate = combined.find((p) => p.title.toLowerCase() === title.toLowerCase());
+    if (duplicate) {
+      res.json({ ok: true, position: duplicate, positions: combined, duplicate: true });
+      return;
+    }
+
+    const validCategories: StoredPosition['category'][] = [
+      'Client',
+      'Brokerage',
+      'Developer & Ops',
+      'Custom Backend',
+    ];
+    const category =
+      body?.category && validCategories.includes(body.category)
+        ? body.category
+        : 'Custom Backend';
+
+    const created: StoredPosition = {
+      id: `pos-custom-${Date.now().toString(36)}`,
+      title,
+      category,
+      isBuiltIn: false,
+      addedBy: String(body?.addedBy || 'Backend Admin').trim().slice(0, 80),
+      createdAt: new Date().toISOString(),
+    };
+
+    const nextCustom = [...custom, created];
+    writeCustomPositions(nextCustom);
+    res.status(201).json({
+      ok: true,
+      position: created,
+      positions: [...BUILTIN_POSITIONS, ...nextCustom],
+    });
+  });
+
+  app.delete('/api/positions/:id', (req: Request, res: Response) => {
+    const targetId = String(req.params.id || '').trim();
+    const custom = readCustomPositions();
+    const filtered = custom.filter((p) => p.id !== targetId);
+    writeCustomPositions(filtered);
+    res.json({ ok: true, positions: [...BUILTIN_POSITIONS, ...filtered] });
+  });
+
+  // 4c. Paid Channel-Style Membership Subscription (Silver / Gold / Platinum)
+  app.post('/api/membership/subscribe', (req: Request, res: Response) => {
+    const body = req.body as {
+      tierId?: 'silver' | 'gold' | 'platinum';
+      memberPosition?: string;
+      paymentPlatform?: string;
+      email?: string;
+    };
+
+    const pricing: Record<'silver' | 'gold' | 'platinum', { name: string; price: number; welcomePoints: number; badge: string }> = {
+      silver: { name: 'Silver Explorer', price: 9.99, welcomePoints: 500, badge: 'Verified Explorer' },
+      gold: { name: 'Gold VIP Partner', price: 29.99, welcomePoints: 1200, badge: 'VIP Member' },
+      platinum: { name: 'Platinum Builder Circle', price: 79.99, welcomePoints: 2500, badge: 'Pro Partner' },
+    };
+
+    const tierId = body?.tierId;
+    if (!tierId || !pricing[tierId]) {
+      res.status(400).json({ error: 'Valid membership tierId (silver, gold, or platinum) is required.' });
+      return;
+    }
+
+    const plan = pricing[tierId];
+    const now = new Date();
+    const renewal = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+
+    res.json({
+      ok: true,
+      tierId,
+      tierName: plan.name,
+      badgeLabel: plan.badge,
+      monthlyPriceUsd: plan.price,
+      welcomePoints: plan.welcomePoints,
+      memberPosition: String(body?.memberPosition || 'Buyer').trim().slice(0, 80) || 'Buyer',
+      paymentPlatform: String(body?.paymentPlatform || 'Stripe').slice(0, 40),
+      referenceCode: `MEM-${tierId.toUpperCase()}-${Date.now().toString().slice(-6)}`,
+      activatedAt: now.toISOString(),
+      renewalDate: renewal.toISOString(),
     });
   });
 
@@ -470,6 +654,148 @@ Rules for evaluation:
       }
       const parsed = JSON.parse(raw) as { translations?: string[] };
       res.json({ translations: parsed.translations || [] });
+    } catch (err) {
+      const { status, message } = getErrorStatus(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  // 6. Voice Message Transcription (Gemini 3.5 Transcribe via v1beta)
+  app.post('/api/ai/transcribe-voice', async (req: Request, res: Response) => {
+    try {
+      const body = req.body as {
+        audioBase64?: string;
+        mimeType?: string;
+        languageName?: string;
+      };
+
+      const rawAudio = String(body?.audioBase64 || '').trim();
+      if (!rawAudio) {
+        res.status(400).json({ error: 'audioBase64 is required for voice transcription.' });
+        return;
+      }
+
+      const cleanBase64 = rawAudio.includes(',') ? rawAudio.split(',')[1] : rawAudio;
+      const baseMime = String(body?.mimeType || 'audio/webm')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      const allowedAudioMimes = new Set([
+        'audio/webm',
+        'audio/wav',
+        'audio/mp3',
+        'audio/mpeg',
+        'audio/mp4',
+        'audio/m4a',
+        'audio/ogg',
+      ]);
+      const normalizedMime = allowedAudioMimes.has(baseMime)
+        ? baseMime === 'audio/mpeg'
+          ? 'audio/mp3'
+          : baseMime
+        : 'audio/webm';
+
+      const audioAi = getAudioGeminiClient();
+      const hint = body?.languageName
+        ? `Transcribe this buyer voice message accurately (speaker likely uses ${body.languageName} or English). Output only the spoken words cleanly without commentary.`
+        : 'Transcribe this buyer voice message accurately. Output only the spoken words cleanly without commentary.';
+
+      const interaction = await audioAi.interactions.create({
+        model: 'gemini-3.5-transcribe',
+        input: [
+          {
+            type: 'audio',
+            data: cleanBase64,
+            mime_type: normalizedMime,
+          },
+          {
+            type: 'text',
+            text: hint,
+          },
+        ],
+        store: false,
+      });
+
+      const transcript = (interaction.output_text || '').trim();
+      if (!transcript) {
+        res.status(502).json({ error: 'No speech detected in the voice message.' });
+        return;
+      }
+
+      res.json({ transcript });
+    } catch (err) {
+      const { status, message } = getErrorStatus(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  // 7. AI Voice Message Speech Synthesis / Loudspeaker TTS (Gemini 3.8 Flash Lite TTS via v1beta)
+  app.post('/api/ai/tts', async (req: Request, res: Response) => {
+    try {
+      const body = req.body as {
+        text?: string;
+        voice?: string;
+        style?: string;
+        languageCode?: string;
+      };
+
+      const cleanText = String(body?.text || '').trim().slice(0, 1400);
+      if (!cleanText) {
+        res.status(400).json({ error: 'Text is required for speech generation.' });
+        return;
+      }
+
+      const validVoices = new Set(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
+      const selectedVoice = validVoices.has(String(body?.voice || ''))
+        ? String(body?.voice)
+        : 'Kore';
+
+      const rawLang = String(body?.languageCode || 'en-US').trim();
+      const bcp47Lang = rawLang.includes('-')
+        ? rawLang
+        : rawLang === 'en'
+        ? 'en-US'
+        : rawLang;
+
+      const audioAi = getAudioGeminiClient();
+      const interaction = await audioAi.interactions.create({
+        model: 'gemini-3.8-flash-lite-tts',
+        input: [
+          {
+            type: 'text',
+            text: cleanText,
+            annotations: [
+              {
+                type: 'speech_metadata',
+                style:
+                  String(body?.style || '').trim().slice(0, 140) ||
+                  'Warm, clear, reassuring real estate concierge voice easy for all ages to understand',
+              },
+            ],
+          },
+        ],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [
+            {
+              language: bcp47Lang,
+              voice: selectedVoice,
+            },
+          ],
+        },
+        store: false,
+      });
+
+      const audio = interaction.output_audio;
+      if (!audio?.data) {
+        res.status(502).json({ error: 'Voice generator returned empty audio.' });
+        return;
+      }
+
+      res.json({
+        audioBase64: audio.data,
+        mimeType: audio.mime_type || 'audio/wav',
+      });
     } catch (err) {
       const { status, message } = getErrorStatus(err);
       res.status(status).json({ error: message });

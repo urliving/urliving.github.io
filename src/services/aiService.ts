@@ -28,6 +28,7 @@ export async function askCustomerCareAI(params: {
   activeListing?: Listing;
   displayName?: string;
   isAuthenticated?: boolean;
+  preferredLanguageName?: string;
 }): Promise<string> {
   const res = await fetch(apiUrl('/api/ai/customer-care'), {
     method: 'POST',
@@ -48,6 +49,7 @@ export async function askCustomerCareAI(params: {
       userContext: {
         displayName: params.displayName,
         isAuthenticated: params.isAuthenticated,
+        preferredLanguageName: params.preferredLanguageName,
       },
     }),
   });
@@ -70,6 +72,7 @@ export async function requestAiRobotBrokerReply(params: {
   buyerMessage: string;
   messageType: string;
   eligibilityStatus: string;
+  preferredLanguageName?: string;
   history: Array<{ senderRole: string; senderName: string; text: string }>;
 }): Promise<{ replyText: string; recommendedAction: string }> {
   const res = await fetch(apiUrl('/api/ai/broker-reply'), {
@@ -135,5 +138,49 @@ export async function analyzeSoftCopyEligibilityAI(params: {
     softCopyScore: Number(data.softCopyScore ?? 0),
     softCopySummary: data.softCopySummary || '',
     recommendedInstitutes: data.recommendedInstitutes || [],
+  };
+}
+
+export async function transcribeVoiceAudio(params: {
+  audioBase64: string;
+  mimeType: string;
+  languageName?: string;
+}): Promise<string> {
+  const res = await fetch(apiUrl('/api/ai/transcribe-voice'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+
+  const data = (await parseJsonOrThrow(res)) as { transcript?: string; error?: string };
+  if (!res.ok || !data.transcript) {
+    throw new Error(data.error || 'Voice transcription failed.');
+  }
+  return data.transcript;
+}
+
+export async function synthesizeSpeechAudio(params: {
+  text: string;
+  voice?: 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
+  style?: string;
+  languageCode?: string;
+}): Promise<{ audioBase64: string; mimeType: string }> {
+  const res = await fetch(apiUrl('/api/ai/tts'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+
+  const data = (await parseJsonOrThrow(res)) as {
+    audioBase64?: string;
+    mimeType?: string;
+    error?: string;
+  };
+  if (!res.ok || !data.audioBase64) {
+    throw new Error(data.error || 'Speech generation failed.');
+  }
+  return {
+    audioBase64: data.audioBase64,
+    mimeType: data.mimeType || 'audio/wav',
   };
 }

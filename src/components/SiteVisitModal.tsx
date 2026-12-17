@@ -1,5 +1,15 @@
 import React, { useState } from 'react';
-import { ArrowRightLeft, Bot, Building2, Calendar, CheckCircle2, Lock, ShieldCheck, X } from 'lucide-react';
+import {
+  ArrowRightLeft,
+  Bot,
+  Building2,
+  Calendar,
+  CheckCircle2,
+  Lock,
+  MessageSquare,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import {
   CreditScoreBand,
   EligibilityCheckRecord,
@@ -10,6 +20,7 @@ import {
   VisitMode,
 } from '../types/marketplace';
 import { BuyerEligibilityPanel } from './BuyerEligibilityPanel';
+import { SiteVisitLiveMapPanel } from './SiteVisitLiveMapPanel';
 
 interface SiteVisitModalProps {
   listing: Listing;
@@ -44,7 +55,8 @@ interface SiteVisitModalProps {
     brokerName: string;
     notes?: string;
     openChatAfter?: boolean;
-  }) => Promise<void>;
+  }) => Promise<string | void>;
+  onOpenHandoverChat?: (threadId: string) => void;
   isAuthenticated: boolean;
   onRequestSignIn: () => void;
 }
@@ -56,6 +68,7 @@ export const SiteVisitModal: React.FC<SiteVisitModalProps> = ({
   onCompleteGovDoubleVerify,
   onClose,
   onSchedule,
+  onOpenHandoverChat,
   isAuthenticated,
   onRequestSignIn,
 }) => {
@@ -66,6 +79,7 @@ export const SiteVisitModal: React.FC<SiteVisitModalProps> = ({
   const [openChatAfter, setOpenChatAfter] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
+  const [handedOverThreadId, setHandedOverThreadId] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const companyAgent = listing.companyAgentName || `${listing.developerName} Direct Specialist`;
@@ -92,7 +106,7 @@ export const SiteVisitModal: React.FC<SiteVisitModalProps> = ({
     setSubmitting(true);
     setSubmitError(null);
     try {
-      await onSchedule({
+      const threadId = await onSchedule({
         listing,
         visitMode,
         representativeType: 'Construction Company Agent',
@@ -106,6 +120,9 @@ export const SiteVisitModal: React.FC<SiteVisitModalProps> = ({
         notes: notes.trim() || undefined,
         openChatAfter,
       });
+      if (typeof threadId === 'string' && threadId) {
+        setHandedOverThreadId(threadId);
+      }
       setConfirmed(true);
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'Unable to confirm site visit.');
@@ -137,11 +154,11 @@ export const SiteVisitModal: React.FC<SiteVisitModalProps> = ({
         </div>
 
         {confirmed ? (
-          <div className="p-6 text-center space-y-4">
-            <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
-            <div className="space-y-1.5">
+          <div className="p-6 space-y-5 max-h-[84vh] overflow-y-auto">
+            <div className="text-center space-y-2">
+              <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
               <h3 className="text-base font-semibold text-slate-900">
-                Site Visit Confirmed &amp; Handed Over to Company Agent
+                Site Visit Confirmed &amp; Live Google Map Activated
               </h3>
               <p className="text-sm text-slate-600">
                 {visitMode} scheduled for {scheduledDate} at {scheduledTime} with{' '}
@@ -152,13 +169,38 @@ export const SiteVisitModal: React.FC<SiteVisitModalProps> = ({
                 <span className="font-mono">{eligibilityCheck?.govCertificateId}</span>).
               </p>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-5 py-2 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg"
-            >
-              Done
-            </button>
+
+            {/* Live Google Map Activation to Scheduled Property */}
+            <SiteVisitLiveMapPanel
+              listing={listing}
+              scheduledDate={scheduledDate}
+              scheduledTime={scheduledTime}
+              visitMode={visitMode}
+              agentName={companyAgent}
+            />
+
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+              {handedOverThreadId && onOpenHandoverChat && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenHandoverChat(handedOverThreadId);
+                  }}
+                  className="min-h-[42px] px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg inline-flex items-center gap-1.5"
+                >
+                  <MessageSquare className="w-4 h-4" />
+                  <span>Open Chat with {companyAgent}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[42px] px-5 py-2 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg"
+              >
+                Done
+              </button>
+            </div>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="p-6 space-y-5 max-h-[82vh] overflow-y-auto">

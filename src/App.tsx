@@ -43,8 +43,22 @@ import {
   updateLegalDocumentStatus,
   updateManagementTicketStatus,
   updateSiteVisitStatus,
+  updateUserMemberAccount,
 } from './services/firestoreService';
 import { requestAiRobotBrokerReply } from './services/aiService';
+import {
+  addBackendPosition,
+  awardLoyaltyPoints,
+  deleteBackendPosition,
+  enrollPaidMembership,
+  fetchPositionsFromBackend,
+  getMergedLocalPositions,
+  getMembershipMultiplier,
+  loadLoyaltyState,
+  loadMembershipState,
+  redeemLoyaltyReward,
+  saveMembershipState,
+} from './services/memberAndLoyaltyService';
 import {
   BrokerBargainRecord,
   CustomizationRequestRecord,
@@ -52,11 +66,18 @@ import {
   EligibilityCheckRecord,
   LegalDocumentRecord,
   Listing,
+  LoyaltyPointEvent,
+  LoyaltyRewardItem,
+  LoyaltyState,
   ManagementTicket,
   MarketingSubscriptionRecord,
+  MemberPositionOption,
+  MembershipState,
+  MembershipTierId,
   NegotiationMessage,
   NegotiationThread,
   PaidReelAdRecord,
+  PaymentPlatform,
   ReelComment,
   ReelReview,
   SiteVisitRecord,
@@ -81,17 +102,22 @@ import { SiteVisitModal } from './components/SiteVisitModal';
 import { NegotiationChatDrawer } from './components/NegotiationChatDrawer';
 import { CustomerCareChatDrawer } from './components/CustomerCareChatDrawer';
 import { GuidedPreferenceModal } from './components/GuidedPreferenceModal';
+import { EasyFinderSideTab } from './components/EasyFinderSideTab';
 import { PropertyCustomizationModal } from './components/PropertyCustomizationModal';
 import {
   CommunityOptInModal,
   loadLocalCommunitySubscription,
 } from './components/CommunityOptInModal';
+import { MembershipAndLoyaltyHub } from './components/MembershipAndLoyaltyHub';
 import { LivingLogo } from './components/LivingLogo';
 import { GlobalLocaleBar } from './components/GlobalLocaleBar';
 import { LocaleProvider, useLocale } from './contexts/LocaleContext';
 import {
+  BadgeCheck,
   BellRing,
+  Coins,
   Compass,
+  Crown,
   Headphones,
   LayoutGrid,
   Map as MapIcon,
@@ -103,7 +129,7 @@ type MainSection = 'discover' | 'buy' | 'builders' | 'myhome';
 type DiscoverMode = 'ranked' | 'map';
 
 function MarketplaceShell() {
-  useLocale();
+  const { languageInfo } = useLocale();
   const [section, setSection] = useState<MainSection>('discover');
   const [discoverMode, setDiscoverMode] = useState<DiscoverMode>('ranked');
   const [authReady, setAuthReady] = useState(false);
@@ -139,10 +165,12 @@ function MarketplaceShell() {
   const [marketingSubscription, setMarketingSubscription] =
     useState<MarketingSubscriptionRecord | null>(() => loadLocalCommunitySubscription());
 
-  // Modals & Drawers
-  const [guidedModalOpen, setGuidedModalOpen] = useState<boolean>(false);
+  // Modals & Drawers — Search Popup opens automatically on page launch
+  const [guidedModalOpen, setGuidedModalOpen] = useState<boolean>(true);
   const [customizeModalListing, setCustomizeModalListing] = useState<Listing | null>(null);
   const [communityModalOpen, setCommunityModalOpen] = useState(false);
+  const [membershipHubOpen, setMembershipHubOpen] = useState(false);
+  const [membershipHubTab, setMembershipHubTab] = useState<'membership' | 'loyalty' | 'positions'>('membership');
   const [communityBannerDismissed, setCommunityBannerDismissed] = useState(false);
   const [visitModalListing, setVisitModalListing] = useState<Listing | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
@@ -150,6 +178,12 @@ function MarketplaceShell() {
   const [brokerReplying, setBrokerReplying] = useState(false);
   const [brokerError, setBrokerError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+
+  // Roles Dropdown Directory (Backend Manual Add), Paid Membership & Sales Loyalty Points
+  const [positions, setPositions] = useState<MemberPositionOption[]>(() => getMergedLocalPositions());
+  const [membership, setMembership] = useState<MembershipState>(() => loadMembershipState());
+  const [loyalty, setLoyalty] = useState<LoyaltyState>(() => loadLoyaltyState());
+  const [loyaltyToast, setLoyaltyToast] = useState<string | null>(null);
 
   const reelTheaterRef = useRef<HTMLDivElement | null>(null);
   const discoverResultsRef = useRef<HTMLDivElement | null>(null);
@@ -221,6 +255,17 @@ function MarketplaceShell() {
     return () => window.removeEventListener('gmp-quota-exceeded', onQuota);
   }, []);
 
+  // Load backend positions directory (/api/positions + built-in roles)
+  useEffect(() => {
+    let active = true;
+    void fetchPositionsFromBackend().then((list) => {
+      if (active) setPositions(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Boot connection check & Auth Readiness Gate
   useEffect(() => {
     void testConnection();
@@ -234,7 +279,14 @@ function MarketplaceShell() {
             firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Member',
             firebaseUser.email
           );
-          if (profile) setUserProfile(profile);
+          if (profile) {
+            setUserProfile(profile);
+            if (profile.memberPosition) {
+              setMembership((prev) =>
+                saveMembershipState({ ...prev, memberPosition: profile.memberPosition! })
+              );
+            }
+          }
         } catch (err) {
           console.error('Failed to sync profile:', err);
         }
@@ -372,10 +424,108 @@ function MarketplaceShell() {
     };
   }, [selectedListing.id, user?.uid]);
 
+  const triggerLoyaltyReward = (
+    actionType: LoyaltyPointEvent['actionType'],
+    description: string,
+    basePoints: number,
+    applyMultiplier = true
+  ) => {
+    const { nextState, awardedPoints } = awardLoyaltyPoints(loyalty, {
+      actionType,
+      description,
+      basePoints,
+      membershipTierId: membership.tierId,
+      applyMultiplier,
+    });
+    setLoyalty(nextState);
+    setLoyaltyToast(`+${awardedPoints.toLocaleString()} Loyalty Points earned (${actionType})`);
+    setTimeout(() => setLoyaltyToast(null), 5000);
+    if (user?.uid) {
+      void updateUserMemberAccount(user.uid, {
+        loyaltyPoints: nextState.pointsBalance,
+        lifetimePointsEarned: nextState.lifetimePointsEarned,
+      });
+    }
+    return awardedPoints;
+  };
+
+  const handleSelectPosition = async (positionTitle: string) => {
+    const updated = saveMembershipState({ ...membership, memberPosition: positionTitle });
+    setMembership(updated);
+    if (user?.uid) {
+      await updateUserMemberAccount(user.uid, { memberPosition: positionTitle });
+    }
+  };
+
+  const handleAddBackendPosition = async (params: {
+    title: string;
+    category: MemberPositionOption['category'];
+  }) => {
+    const updatedList = await addBackendPosition({
+      title: params.title,
+      category: params.category,
+      addedBy: user?.displayName || 'Backend Operator',
+    });
+    setPositions(updatedList);
+    await handleSelectPosition(params.title.trim());
+  };
+
+  const handleDeleteBackendPosition = async (id: string) => {
+    const updatedList = await deleteBackendPosition(id);
+    setPositions(updatedList);
+  };
+
+  const handleActivateMembership = async (
+    tierId: Exclude<MembershipTierId, 'none'>,
+    paymentPlatform: PaymentPlatform
+  ) => {
+    const { membership: nextMem, welcomePoints } = await enrollPaidMembership({
+      tierId,
+      memberPosition: membership.memberPosition,
+      paymentPlatform,
+      email: user?.email || undefined,
+    });
+    setMembership(nextMem);
+    const { nextState, awardedPoints } = awardLoyaltyPoints(loyalty, {
+      actionType: 'Membership Activation',
+      description: `Activated ${nextMem.tierName} via ${paymentPlatform}`,
+      basePoints: welcomePoints,
+      membershipTierId: tierId,
+      applyMultiplier: false,
+    });
+    setLoyalty(nextState);
+    setLoyaltyToast(
+      `${nextMem.tierName} active · +${awardedPoints.toLocaleString()} Loyalty Points credited!`
+    );
+    setTimeout(() => setLoyaltyToast(null), 5000);
+    if (user?.uid) {
+      await updateUserMemberAccount(user.uid, {
+        memberPosition: nextMem.memberPosition,
+        membershipTier: nextMem.tierId,
+        membershipStatus: 'Active Paid Member',
+        loyaltyPoints: nextState.pointsBalance,
+        lifetimePointsEarned: nextState.lifetimePointsEarned,
+      });
+    }
+  };
+
+  const handleRedeemLoyaltyReward = (reward: LoyaltyRewardItem) => {
+    const { nextState } = redeemLoyaltyReward(loyalty, reward);
+    setLoyalty(nextState);
+    if (user?.uid) {
+      void updateUserMemberAccount(user.uid, {
+        loyaltyPoints: nextState.pointsBalance,
+      });
+    }
+  };
+
   const handleSignIn = async () => {
     try {
       setAuthNotice(null);
       await signInWithGoogle();
+      // Prompt registered user to confirm role dropdown & inspect YouTube-style Membership Push
+      setMembershipHubTab('positions');
+      setMembershipHubOpen(true);
     } catch (err) {
       setAuthNotice(err instanceof Error ? err.message : 'Google sign-in was cancelled.');
     }
@@ -512,6 +662,7 @@ function MarketplaceShell() {
         buyerMessage: params.text,
         messageType: params.messageType,
         eligibilityStatus: eligStatusText,
+        preferredLanguageName: languageInfo.name,
         history: threadMessages.slice(-6).map((m) => ({
           senderRole: m.senderRole,
           senderName: m.senderName,
@@ -548,7 +699,7 @@ function MarketplaceShell() {
     brokerName: string;
     notes?: string;
     openChatAfter?: boolean;
-  }) => {
+  }): Promise<string> => {
     await createSiteVisit(params);
     const threadId = await handoverThreadToCompanyAgent({
       listing: params.listing,
@@ -559,11 +710,49 @@ function MarketplaceShell() {
       visitMode: params.visitMode,
       govCertificateId: params.govCertificateId,
     });
-    if (params.openChatAfter) {
-      setActiveThreadId(threadId);
-      setVisitModalListing(null);
-      setChatOpen(true);
-    }
+    triggerLoyaltyReward(
+      'Site Visit Scheduled',
+      `${params.listing.buildingName} (${params.visitMode})`,
+      400
+    );
+    setActiveThreadId(threadId);
+    return threadId;
+  };
+
+  const handleCreateTransactionWithLoyalty = async (
+    params: Parameters<typeof createTransaction>[0]
+  ): Promise<string> => {
+    const txId = await createTransaction(params);
+    const basePts =
+      params.transactionType === 'purchase'
+        ? 2500
+        : params.transactionType === 'rent'
+        ? 1200
+        : 800;
+    const actionType =
+      params.transactionType === 'purchase'
+        ? 'Property Purchase'
+        : params.transactionType === 'rent'
+        ? 'Rental Closing'
+        : 'Paid 360° Reel Ad';
+    triggerLoyaltyReward(actionType, `${params.listing.title} · ${params.paymentStage}`, basePts);
+    return txId;
+  };
+
+  const handleHireBrokerWithLoyalty = async (
+    params: Parameters<typeof createOrUpdateBrokerBargain>[0]
+  ) => {
+    const res = await createOrUpdateBrokerBargain(params);
+    triggerLoyaltyReward('Broker Bargain Hire', `${params.listing.buildingName} 1.5% Fixed Fee`, 600);
+    return res;
+  };
+
+  const handleLaunchPaidReelAdWithLoyalty = async (
+    params: Parameters<typeof createPaidReelAd>[0]
+  ) => {
+    const res = await createPaidReelAd(params);
+    triggerLoyaltyReward('Paid 360° Reel Ad', `${params.listing.buildingName} (${params.adTier})`, 800);
+    return res;
   };
 
   const jumpToReelPlayer = (listing: Listing) => {
@@ -596,9 +785,9 @@ function MarketplaceShell() {
           </div>
         )}
 
-        {/* Strict 3-Zone Top Bar Contract (4 concise high-clarity pages) */}
-        <header className="bg-white border-b border-slate-200 sticky top-0 z-40">
-          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+        {/* Architectural 3-Zone Top Bar */}
+        <header className="bg-white border-b border-stone-200 sticky top-0 z-40">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 sm:gap-8">
             {/* Zone 1: Brand Wordmark */}
             <button
               type="button"
@@ -613,7 +802,7 @@ function MarketplaceShell() {
             </button>
 
             {/* Zone 2: 4 Clean Navigation Links */}
-            <nav className="hidden md:flex items-center gap-7 text-sm font-semibold text-slate-600">
+            <nav className="hidden md:flex items-center gap-7 text-sm font-semibold text-stone-600">
               {(
                 [
                   { id: 'discover', label: 'Discover' },
@@ -628,8 +817,8 @@ function MarketplaceShell() {
                   onClick={() => setSection(navItem.id)}
                   className={`whitespace-nowrap shrink-0 py-1.5 border-b-2 transition-colors ${
                     section === navItem.id
-                      ? 'text-teal-700 border-teal-700'
-                      : 'border-transparent hover:text-slate-900'
+                      ? 'text-emerald-900 border-emerald-800'
+                      : 'border-transparent hover:text-stone-950'
                   }`}
                 >
                   {navItem.label}
@@ -637,31 +826,46 @@ function MarketplaceShell() {
               ))}
             </nav>
 
-            {/* Zone 3: Single Primary Account Action */}
-            <div className="shrink-0">
+            {/* Zone 3: Membership / Loyalty & Primary Account Action */}
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setMembershipHubTab(membership.tierId === 'none' ? 'membership' : 'loyalty');
+                  setMembershipHubOpen(true);
+                }}
+                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-950 bg-[#FAF8F5] border border-stone-300 hover:border-emerald-800 rounded-xl transition-colors whitespace-nowrap min-h-[38px]"
+                title="Manage Membership, Role Position & Loyalty Points"
+              >
+                <Crown className="w-3.5 h-3.5 text-amber-700" />
+                <span className="font-mono tabular-nums">{loyalty.pointsBalance.toLocaleString()} pts</span>
+                <span className="text-stone-300">|</span>
+                <span>{membership.tierId === 'none' ? 'Join VIP' : membership.badgeLabel}</span>
+              </button>
+
               {user ? (
                 <button
                   type="button"
                   onClick={() => void signOutUser()}
-                  className="px-4 py-2 text-xs font-semibold text-slate-900 border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 min-h-[38px]"
-                  title={`Signed in as ${user.email || user.displayName}`}
+                  className="px-4 py-2 text-xs font-semibold text-stone-950 border border-stone-300 rounded-xl hover:bg-stone-50 transition-colors whitespace-nowrap shrink-0 min-h-[38px]"
+                  title={`Signed in as ${user.email || user.displayName} (${membership.memberPosition})`}
                 >
-                  {user.displayName?.split(' ')[0] || 'Account'} · Sign Out
+                  {user.displayName?.split(' ')[0] || 'Account'} ({membership.memberPosition}) · Sign Out
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => void handleSignIn()}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-teal-700 rounded-lg hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0 min-h-[38px]"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-emerald-800 rounded-xl hover:bg-emerald-900 transition-colors whitespace-nowrap shrink-0 min-h-[38px]"
                 >
-                  Sign In
+                  Register / Sign In
                 </button>
               )}
             </div>
           </div>
 
           {/* Compact Mobile Navigation Bar */}
-          <div className="md:hidden border-t border-slate-100 px-4 py-2 flex items-center gap-5 overflow-x-auto text-xs font-semibold text-slate-600">
+          <div className="md:hidden border-t border-stone-100 px-4 py-2 flex items-center gap-5 overflow-x-auto text-xs font-semibold text-stone-600">
             {(
               [
                 ['discover', 'Discover'],
@@ -675,7 +879,7 @@ function MarketplaceShell() {
                 type="button"
                 onClick={() => setSection(id)}
                 className={`whitespace-nowrap shrink-0 py-1 ${
-                  section === id ? 'text-teal-700 font-bold' : 'text-slate-600'
+                  section === id ? 'text-emerald-900 font-bold' : 'text-stone-600'
                 }`}
               >
                 {label}
@@ -686,9 +890,30 @@ function MarketplaceShell() {
 
         <GlobalLocaleBar />
 
+        {loyaltyToast && (
+          <div className="max-w-[1440px] mx-auto w-full px-4 sm:px-6 pt-3">
+            <div className="bg-emerald-900 text-white text-xs font-semibold px-4 py-2.5 rounded-xl flex items-center justify-between gap-3">
+              <span className="flex items-center gap-2">
+                <Coins className="w-4 h-4 text-amber-300 shrink-0" />
+                <span>{loyaltyToast}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setMembershipHubTab('loyalty');
+                  setMembershipHubOpen(true);
+                }}
+                className="underline text-amber-200 hover:text-white shrink-0"
+              >
+                Redeem Rewards
+              </button>
+            </div>
+          </div>
+        )}
+
         {authNotice && (
           <div className="max-w-[1440px] mx-auto w-full px-4 sm:px-6 pt-3">
-            <div className="bg-amber-50 border border-amber-200 text-amber-900 text-xs px-4 py-2 rounded-lg">
+            <div className="bg-amber-50 border border-amber-200 text-amber-950 text-xs px-4 py-2 rounded-lg">
               {authNotice}
             </div>
           </div>
@@ -696,37 +921,37 @@ function MarketplaceShell() {
 
         {/* Main Workspace Content */}
         <main className="flex-1 max-w-[1440px] mx-auto w-full px-4 sm:px-6 py-6 space-y-6">
-          {/* WhatsApp Group & Email Alerts Strip */}
+          {/* WhatsApp Group, Role & VIP Membership Strip */}
           {!marketingSubscription && !communityBannerDismissed && (
-            <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start sm:items-center gap-2.5 text-xs text-slate-800">
-                <BellRing className="w-4 h-4 text-teal-700 shrink-0 mt-0.5 sm:mt-0" />
+            <div className="bg-[#FAF8F5] border border-stone-200 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start sm:items-center gap-2.5 text-xs text-stone-800">
+                <BellRing className="w-4 h-4 text-emerald-800 shrink-0 mt-0.5 sm:mt-0" />
                 <span>
-                  <span className="font-semibold text-slate-900">living.com WhatsApp &amp; Email Club:</span>{' '}
-                  Join for instant discounted property launches and verified 360° builder offers.
+                  <span className="font-semibold text-stone-950">living.com Member &amp; Loyalty Club:</span>{' '}
+                  Register your role ({membership.memberPosition}), earn +300 Loyalty Points, and unlock Channel VIP perks.
                 </span>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => setGuidedModalOpen(true)}
-                  className="px-3 py-1.5 text-xs font-semibold text-slate-800 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg flex items-center gap-1"
+                  className="px-3 py-1.5 text-xs font-semibold text-stone-900 bg-white border border-stone-300 hover:bg-stone-100 rounded-lg flex items-center gap-1"
                 >
-                  <Compass className="w-3.5 h-3.5 text-teal-700" />
-                  <span>Guided Search</span>
+                  <Compass className="w-3.5 h-3.5 text-emerald-800" />
+                  <span>Easy Finder</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setCommunityModalOpen(true)}
-                  className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+                  className="px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-800 hover:bg-emerald-900 rounded-lg"
                 >
-                  Join Club
+                  Register &amp; Join Club
                 </button>
                 <button
                   type="button"
                   onClick={() => setCommunityBannerDismissed(true)}
-                  className="p-1 text-slate-500 hover:text-slate-900"
-                  aria-label="Dismiss WhatsApp group banner"
+                  className="p-1 text-stone-500 hover:text-stone-950"
+                  aria-label="Dismiss club banner"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -737,16 +962,37 @@ function MarketplaceShell() {
           {/* PAGE 1: DISCOVER (Zillow Search Hero + Ranked Deals Grid + 360° Theater / Split Map) */}
           {section === 'discover' && (
             <div className="space-y-6">
+              {!guidedModalOpen && (
+                <EasyFinderSideTab
+                  filters={filters}
+                  totalMatching={filteredRankedListings.length}
+                  onChangeFilters={handleApplyMarketplaceFilters}
+                  onOpenPopupWizard={() => setGuidedModalOpen(true)}
+                  onApplyAndScroll={() =>
+                    discoverResultsRef.current?.scrollIntoView({
+                      behavior: 'smooth',
+                      block: 'start',
+                    })
+                  }
+                />
+              )}
+
               <ZillowSearchHero
                 listings={effectiveListings}
                 filters={filters}
                 totalMatching={filteredRankedListings.length}
+                selectedPosition={membership.memberPosition}
+                loyaltyPoints={loyalty.pointsBalance}
                 onChangeFilters={handleApplyMarketplaceFilters}
                 onSelectListingAndScroll={(l) => jumpToReelPlayer(l)}
                 onOpenGuidedWizard={() => setGuidedModalOpen(true)}
                 onSwitchToMap={() => {
                   setDiscoverMode('map');
                   discoverResultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+                onOpenMembershipHub={() => {
+                  setMembershipHubTab('membership');
+                  setMembershipHubOpen(true);
                 }}
                 onJumpToStep={(target) => {
                   if (target === 'buy') setSection('buy');
@@ -760,17 +1006,17 @@ function MarketplaceShell() {
                 ref={discoverResultsRef}
                 className="flex flex-wrap items-center justify-between gap-3 pt-1"
               >
-                <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200">
+                <div className="inline-flex items-center gap-1 p-1 bg-stone-100 rounded-xl border border-stone-200">
                   <button
                     type="button"
                     onClick={() => setDiscoverMode('ranked')}
                     className={`px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors flex items-center gap-2 min-h-[40px] ${
                       discoverMode === 'ranked'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-white text-stone-950 shadow-xs'
+                        : 'text-stone-600 hover:text-stone-950'
                     }`}
                   >
-                    <LayoutGrid className="w-4 h-4 text-teal-700" />
+                    <LayoutGrid className="w-4 h-4 text-emerald-800" />
                     <span>Ranked Offers &amp; 360° Tour ({filteredRankedListings.length})</span>
                   </button>
                   <button
@@ -778,22 +1024,35 @@ function MarketplaceShell() {
                     onClick={() => setDiscoverMode('map')}
                     className={`px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors flex items-center gap-2 min-h-[40px] ${
                       discoverMode === 'map'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-white text-stone-950 shadow-xs'
+                        : 'text-stone-600 hover:text-stone-950'
                     }`}
                   >
-                    <MapIcon className="w-4 h-4 text-teal-700" />
-                    <span>Zillow Split Map &amp; List</span>
+                    <MapIcon className="w-4 h-4 text-emerald-800" />
+                    <span>Interactive Split Map &amp; List</span>
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setGuidedModalOpen(true)}
-                  className="px-3.5 py-2 text-xs font-semibold text-teal-800 bg-teal-50 border border-teal-200 hover:bg-teal-100 rounded-xl min-h-[40px]"
-                >
-                  Open Step-by-Step Search Popup
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMembershipHubTab('membership');
+                      setMembershipHubOpen(true);
+                    }}
+                    className="px-3.5 py-2 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-xl min-h-[40px] flex items-center gap-1.5"
+                  >
+                    <BadgeCheck className="w-4 h-4 text-emerald-800" />
+                    <span>VIP Membership &amp; Rewards</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGuidedModalOpen(true)}
+                    className="px-3.5 py-2 text-xs font-semibold text-emerald-900 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-xl min-h-[40px]"
+                  >
+                    Open Easy Finder Popup
+                  </button>
+                </div>
               </div>
 
               {discoverMode === 'ranked' ? (
@@ -803,6 +1062,7 @@ function MarketplaceShell() {
                     selectedListingId={selectedListing.id}
                     savedListingIds={userProfile?.savedListingIds || []}
                     compareListingIds={compareIds}
+                    pointsMultiplier={getMembershipMultiplier(membership.tierId)}
                     onToggleCompare={handleToggleCompare}
                     onClearCompare={() => setCompareIds([])}
                     onToggleSave={(l) => void handleToggleSave(l)}
@@ -846,6 +1106,10 @@ function MarketplaceShell() {
                         setSection('builders');
                       }}
                       isAuthenticated={Boolean(user)}
+                      memberBadgeLabel={
+                        membership.tierId === 'none' ? undefined : membership.badgeLabel
+                      }
+                      selectedPosition={membership.memberPosition}
                       onRequestSignIn={() => void handleSignIn()}
                     />
                   </div>
@@ -880,9 +1144,9 @@ function MarketplaceShell() {
               brokerBargains={brokerBargains}
               onSaveSoftCopyEligibility={saveSoftCopyEligibilityResult}
               onCompleteGovDoubleVerify={completeGovDoubleVerification}
-              onHireBrokerBargain={createOrUpdateBrokerBargain}
+              onHireBrokerBargain={handleHireBrokerWithLoyalty}
               onEscalateToBuilderAgent={handleEscalateToBuilderAgent}
-              onCreateTransaction={createTransaction}
+              onCreateTransaction={handleCreateTransactionWithLoyalty}
               onAdvanceTransaction={advanceTransactionStatus}
               onCreateLegalDoc={createLegalDocument}
               onUpdateLegalDoc={updateLegalDocumentStatus}
@@ -904,7 +1168,7 @@ function MarketplaceShell() {
               onFilterByDeveloper={setSelectedDeveloperFilter}
               onWatchReel={(l) => jumpToReelPlayer(l)}
               onPublishListing={handlePublishListing}
-              onLaunchPaidReelAd={createPaidReelAd}
+              onLaunchPaidReelAd={handleLaunchPaidReelAdWithLoyalty}
               isAuthenticated={Boolean(user)}
               onRequestSignIn={() => void handleSignIn()}
               openUploadStudioInitially={openUploadStudio}
@@ -912,7 +1176,7 @@ function MarketplaceShell() {
             />
           )}
 
-          {/* PAGE 4: MY HOME (Dashboards, Saved, Zestimates, Broker Bargains, Paid Ads) */}
+          {/* PAGE 4: MY HOME (Dashboards, Saved, Zestimates, Membership & Loyalty) */}
           {section === 'myhome' && (
             <ZillowDashboardsView
               listings={effectiveListings}
@@ -928,6 +1192,19 @@ function MarketplaceShell() {
               paidReelAds={paidReelAds}
               brokerBargains={brokerBargains}
               marketingSubscription={marketingSubscription}
+              positions={positions}
+              selectedPosition={membership.memberPosition}
+              membership={membership}
+              loyalty={loyalty}
+              userName={user?.displayName || undefined}
+              userEmail={user?.email || undefined}
+              isAuthenticated={Boolean(user)}
+              onSelectPosition={handleSelectPosition}
+              onAddBackendPosition={handleAddBackendPosition}
+              onDeleteBackendPosition={handleDeleteBackendPosition}
+              onActivateMembership={handleActivateMembership}
+              onRedeemReward={handleRedeemLoyaltyReward}
+              onRequestSignIn={() => void handleSignIn()}
               onWatchReel={(l) => jumpToReelPlayer(l)}
               onOpenTransactions={() => setSection('buy')}
               onOpenChatThread={(threadId) => {
@@ -973,7 +1250,7 @@ function MarketplaceShell() {
           <button
             type="button"
             onClick={() => setCareOpen(true)}
-            className="px-4 py-3 rounded-full bg-teal-700 hover:bg-teal-800 text-white shadow-lg flex items-center gap-2 text-xs font-semibold transition-colors"
+            className="px-4 py-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white shadow-lg flex items-center gap-2 text-xs font-semibold transition-colors min-h-[44px]"
             aria-label="Open 24/7 AI customer care"
           >
             <Headphones className="w-4 h-4" />
@@ -982,7 +1259,7 @@ function MarketplaceShell() {
           <button
             type="button"
             onClick={() => setChatOpen(true)}
-            className="px-4 py-3 rounded-full bg-slate-900 hover:bg-slate-800 text-white shadow-lg flex items-center gap-2 text-xs font-semibold transition-colors"
+            className="px-4 py-3 rounded-xl bg-stone-950 hover:bg-stone-800 text-white shadow-lg flex items-center gap-2 text-xs font-semibold transition-colors min-h-[44px]"
             aria-label="Open negotiation chat"
           >
             <MessageCircle className="w-4 h-4" />
@@ -999,6 +1276,10 @@ function MarketplaceShell() {
             onCompleteGovDoubleVerify={completeGovDoubleVerification}
             onClose={() => setVisitModalListing(null)}
             onSchedule={handleScheduleVisit}
+            onOpenHandoverChat={(threadId) => {
+              setActiveThreadId(threadId);
+              setChatOpen(true);
+            }}
             isAuthenticated={Boolean(user)}
             onRequestSignIn={() => void handleSignIn()}
           />
@@ -1066,16 +1347,51 @@ function MarketplaceShell() {
           />
         )}
 
-        {/* Official living.com WhatsApp Group & Permission-Gated Email Opt-In Modal */}
+        {/* Official living.com Registration Role, WhatsApp Club & Membership Push Modal */}
         <CommunityOptInModal
           isOpen={communityModalOpen}
           existingSubscription={marketingSubscription}
           defaultName={user?.displayName || undefined}
           defaultEmail={user?.email || undefined}
           isAuthenticated={Boolean(user)}
+          positions={positions}
+          selectedPosition={membership.memberPosition}
+          membership={membership}
+          onSelectPosition={handleSelectPosition}
+          onAddBackendPosition={handleAddBackendPosition}
+          onActivateMembership={handleActivateMembership}
           onSaveFirestoreSubscription={saveMarketingSubscription}
-          onSavedLocal={(sub) => setMarketingSubscription(sub)}
+          onSavedLocal={(sub, pts) => {
+            setMarketingSubscription(sub);
+            triggerLoyaltyReward(
+              'Community Registration',
+              `Registered as ${sub.memberPosition || 'Member'}`,
+              pts,
+              false
+            );
+          }}
           onClose={() => setCommunityModalOpen(false)}
+        />
+
+        {/* YouTube-Style Membership Push, Sales Loyalty Points & Backend Position Manager Modal */}
+        <MembershipAndLoyaltyHub
+          mode="modal"
+          isOpen={membershipHubOpen}
+          initialTab={membershipHubTab}
+          userName={user?.displayName || undefined}
+          userEmail={user?.email || undefined}
+          isAuthenticated={Boolean(user)}
+          positions={positions}
+          selectedPosition={membership.memberPosition}
+          membership={membership}
+          loyalty={loyalty}
+          onSelectPosition={handleSelectPosition}
+          onAddBackendPosition={handleAddBackendPosition}
+          onDeleteBackendPosition={handleDeleteBackendPosition}
+          onActivateMembership={handleActivateMembership}
+          onRedeemReward={handleRedeemLoyaltyReward}
+          onRequestSignIn={() => void handleSignIn()}
+          onClose={() => setMembershipHubOpen(false)}
         />
       </div>
     </ErrorBoundary>

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  BadgeCheck,
   Building2,
   Calendar,
   ChevronRight,
@@ -53,6 +54,8 @@ interface ReelsFeedViewProps {
   onViewOnMap: (listing: Listing) => void;
   onSelectDeveloper: (developerId: string) => void;
   isAuthenticated: boolean;
+  memberBadgeLabel?: string;
+  selectedPosition?: string;
   onRequestSignIn: () => void;
 }
 
@@ -82,6 +85,8 @@ export const ReelsFeedView: React.FC<ReelsFeedViewProps> = ({
   onViewOnMap,
   onSelectDeveloper,
   isAuthenticated,
+  memberBadgeLabel,
+  selectedPosition,
   onRequestSignIn,
 }) => {
   const [activePinNumber, setActivePinNumber] = useState<number | null>(
@@ -608,21 +613,39 @@ export const ReelsFeedView: React.FC<ReelsFeedViewProps> = ({
                     </button>
                   </form>
 
+                  {memberBadgeLabel && (
+                    <div className="flex items-center gap-2 text-[11px] text-emerald-950 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                      <BadgeCheck className="w-3.5 h-3.5 text-emerald-800 shrink-0" />
+                      <span>
+                        Commenting as <strong>{selectedPosition || 'Buyer'}</strong> · Verified Badge:{' '}
+                        <strong>{memberBadgeLabel}</strong>
+                      </span>
+                    </div>
+                  )}
+
                   <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
                     {comments.length === 0 ? (
-                      <p className="text-xs text-slate-500 py-4">
+                      <p className="text-xs text-stone-500 py-4">
                         No comments yet on this 360° reel. Start the conversation above.
                       </p>
                     ) : (
                       comments.map((c) => (
-                        <div key={c.id} className="p-3 rounded-lg border border-slate-200 bg-slate-50">
-                          <div className="flex items-center justify-between text-xs text-slate-500">
-                            <span className="font-semibold text-slate-900">{c.authorName}</span>
+                        <div key={c.id} className="p-3 rounded-lg border border-stone-200 bg-stone-50">
+                          <div className="flex items-center justify-between gap-2 text-xs text-stone-500">
+                            <span className="font-semibold text-stone-950 flex items-center gap-1.5">
+                              <span>{c.authorName}</span>
+                              {memberBadgeLabel && (
+                                <span className="text-[10px] font-semibold text-emerald-950 bg-emerald-100 px-1.5 py-0.5 rounded inline-flex items-center gap-0.5">
+                                  <BadgeCheck className="w-3 h-3 text-emerald-800" />
+                                  <span>{memberBadgeLabel}</span>
+                                </span>
+                              )}
+                            </span>
                             <span className="font-mono tabular-nums">
                               {new Date(c.createdAt).toLocaleDateString()}
                             </span>
                           </div>
-                          <p className="text-sm text-slate-700 mt-1">{c.text}</p>
+                          <p className="text-sm text-stone-700 mt-1">{c.text}</p>
                         </div>
                       ))
                     )}

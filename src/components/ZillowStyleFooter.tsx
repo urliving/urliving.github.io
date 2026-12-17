@@ -21,19 +21,19 @@ export const ZillowStyleFooter: React.FC<ZillowStyleFooterProps> = ({
   onOpenUploadStudio,
 }) => {
   return (
-    <footer className="bg-white border-t border-slate-200 mt-12">
+    <footer className="bg-[#FAF8F5] border-t border-stone-200 mt-12">
       <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-10 pb-6 space-y-8">
         {/* Zillow-Adapted 4-Column Multi-Category Links */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-8 text-xs">
           <div className="space-y-2.5">
-            <h3 className="font-bold text-slate-900 text-sm">Global Markets</h3>
-            <ul className="space-y-2 text-slate-600">
+            <h3 className="font-bold font-display text-stone-950 text-sm">Global Markets</h3>
+            <ul className="space-y-2 text-stone-600">
               {['New York', 'Miami', 'Seattle', 'San Francisco', 'Chicago'].map((city) => (
                 <li key={city}>
                   <button
                     type="button"
                     onClick={() => onFilterCity(city)}
-                    className="hover:text-teal-700 hover:underline text-left"
+                    className="hover:text-emerald-800 hover:underline text-left"
                   >
                     {city} Verified Developments
                   </button>
@@ -43,7 +43,7 @@ export const ZillowStyleFooter: React.FC<ZillowStyleFooterProps> = ({
                 <button
                   type="button"
                   onClick={onFilterDiscountsOnly}
-                  className="font-semibold text-emerald-700 hover:underline text-left"
+                  className="font-semibold text-emerald-800 hover:underline text-left"
                 >
                   Active Builder Discounts &amp; Offers
                 </button>
@@ -52,13 +52,13 @@ export const ZillowStyleFooter: React.FC<ZillowStyleFooterProps> = ({
           </div>
 
           <div className="space-y-2.5">
-            <h3 className="font-bold text-slate-900 text-sm">Purchase &amp; Financing</h3>
-            <ul className="space-y-2 text-slate-600">
+            <h3 className="font-bold font-display text-stone-950 text-sm">Purchase &amp; Financing</h3>
+            <ul className="space-y-2 text-stone-600">
               <li>
                 <button
                   type="button"
                   onClick={() => onNavigateSection('buy')}
-                  className="hover:text-teal-700 hover:underline text-left"
+                  className="hover:text-emerald-800 hover:underline text-left"
                 >
                   Full Payment Closing Desk
                 </button>
@@ -67,7 +67,7 @@ export const ZillowStyleFooter: React.FC<ZillowStyleFooterProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigateSection('buy')}
-                  className="hover:text-teal-700 hover:underline text-left"
+                  className="hover:text-emerald-800 hover:underline text-left"
                 >
                   Direct Builder Installment Plans
                 </button>
@@ -76,7 +76,7 @@ export const ZillowStyleFooter: React.FC<ZillowStyleFooterProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigateSection('buy')}
-                  className="hover:text-teal-700 hover:underline text-left"
+                  className="hover:text-emerald-800 hover:underline text-left"
                 >
                   Country-Matched Bank Loan Eligibility
                 </button>
@@ -85,7 +85,7 @@ export const ZillowStyleFooter: React.FC<ZillowStyleFooterProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigateSection('buy')}
-                  className="hover:text-teal-700 hover:underline text-left"
+                  className="hover:text-emerald-800 hover:underline text-left"
                 >
                   Gov Institute Verification &amp; Deeds
                 </button>
@@ -94,7 +94,7 @@ export const ZillowStyleFooter: React.FC<ZillowStyleFooterProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigateSection('buy')}
-                  className="hover:text-teal-700 hover:underline text-left"
+                  className="hover:text-emerald-800 hover:underline text-left"
                 >
                   Hire Human Broker (1.5% Fixed Fee)
                 </button>
@@ -103,13 +103,13 @@ export const ZillowStyleFooter: React.FC<ZillowStyleFooterProps> = ({
           </div>
 
           <div className="space-y-2.5">
-            <h3 className="font-bold text-slate-900 text-sm">Builders &amp; 360° Ads</h3>
-            <ul className="space-y-2 text-slate-600">
+            <h3 className="font-bold font-display text-stone-950 text-sm">Builders &amp; 360° Ads</h3>
+            <ul className="space-y-2 text-stone-600">
               <li>
                 <button
                   type="button"
                   onClick={() => onNavigateSection('builders')}
-                  className="hover:text-teal-700 hover:underline text-left"
+                  className="hover:text-emerald-800 hover:underline text-left"
                 >
                   Verified Construction Companies
                 </button>
@@ -118,7 +118,7 @@ export const ZillowStyleFooter: React.FC<ZillowStyleFooterProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigateSection('builders')}
-                  className="hover:text-teal-700 hover:underline text-left font-semibold text-teal-800"
+                  className="hover:text-emerald-800 hover:underline text-left font-semibold text-emerald-900"
                 >
                   Paid 360° Reel Ad Studio
                 </button>
@@ -127,7 +127,7 @@ export const ZillowStyleFooter: React.FC<ZillowStyleFooterProps> = ({
                 <button
                   type="button"
                   onClick={onOpenUploadStudio}
-                  className="hover:text-teal-700 hover:underline text-left"
+                  className="hover:text-emerald-800 hover:underline text-left"
                 >
                   Publish 5–15 Min 360° Video Tour
                 </button>
@@ -136,7 +136,7 @@ export const ZillowStyleFooter: React.FC<ZillowStyleFooterProps> = ({
                 <button
                   type="button"
                   onClick={onOpenNegotiationDesk}
-                  className="hover:text-teal-700 hover:underline text-left"
+                  className="hover:text-emerald-800 hover:underline text-left"
                 >
                   AI Robot Agent &amp; Builder Handover
                 </button>
@@ -145,15 +145,15 @@ export const ZillowStyleFooter: React.FC<ZillowStyleFooterProps> = ({
           </div>
 
           <div className="space-y-2.5">
-            <h3 className="font-bold text-slate-900 text-sm">Concierge &amp; Trust</h3>
-            <ul className="space-y-2 text-slate-600">
+            <h3 className="font-bold font-display text-stone-950 text-sm">Membership &amp; Trust</h3>
+            <ul className="space-y-2 text-stone-600">
               <li>
                 <button
                   type="button"
                   onClick={onOpenGuidedWizard}
-                  className="hover:text-teal-700 hover:underline text-left"
+                  className="hover:text-emerald-800 hover:underline text-left"
                 >
-                  Guided Property Finder Popup
+                  Easy Finder Property Popup
                 </button>
               </li>
               <li>

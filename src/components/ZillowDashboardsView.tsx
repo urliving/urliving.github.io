@@ -9,8 +9,10 @@ import {
   FileCheck2,
   FileSpreadsheet,
   MessageCircle,
+  Navigation,
   ShieldCheck,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import {
   BrokerBargainRecord,
@@ -19,14 +21,22 @@ import {
   EligibilityCheckRecord,
   LegalDocumentRecord,
   Listing,
+  LoyaltyRewardItem,
+  LoyaltyState,
   ManagementTicket,
   MarketingSubscriptionRecord,
+  MemberPositionOption,
+  MembershipState,
+  MembershipTierId,
   NegotiationThread,
   PaidReelAdRecord,
+  PaymentPlatform,
   SiteVisitRecord,
   TransactionRecord,
 } from '../types/marketplace';
 import { formatCurrency } from '../services/currencyStore';
+import { SiteVisitLiveMapPanel } from './SiteVisitLiveMapPanel';
+import { MembershipAndLoyaltyHub } from './MembershipAndLoyaltyHub';
 
 interface ZillowDashboardsViewProps {
   listings: Listing[];
@@ -42,6 +52,25 @@ interface ZillowDashboardsViewProps {
   paidReelAds: PaidReelAdRecord[];
   brokerBargains: BrokerBargainRecord[];
   marketingSubscription: MarketingSubscriptionRecord | null;
+  positions: MemberPositionOption[];
+  selectedPosition: string;
+  membership: MembershipState;
+  loyalty: LoyaltyState;
+  userName?: string;
+  userEmail?: string;
+  isAuthenticated: boolean;
+  onSelectPosition: (positionTitle: string) => Promise<void> | void;
+  onAddBackendPosition: (params: {
+    title: string;
+    category: MemberPositionOption['category'];
+  }) => Promise<void>;
+  onDeleteBackendPosition: (id: string) => Promise<void>;
+  onActivateMembership: (
+    tierId: Exclude<MembershipTierId, 'none'>,
+    paymentPlatform: PaymentPlatform
+  ) => Promise<void>;
+  onRedeemReward: (reward: LoyaltyRewardItem) => void;
+  onRequestSignIn: () => void;
   onWatchReel: (listing: Listing) => void;
   onOpenTransactions: () => void;
   onOpenChatThread: (threadId: string) => void;
@@ -63,13 +92,30 @@ export const ZillowDashboardsView: React.FC<ZillowDashboardsViewProps> = ({
   paidReelAds,
   brokerBargains,
   marketingSubscription,
+  positions,
+  selectedPosition,
+  membership,
+  loyalty,
+  userName,
+  userEmail,
+  isAuthenticated,
+  onSelectPosition,
+  onAddBackendPosition,
+  onDeleteBackendPosition,
+  onActivateMembership,
+  onRedeemReward,
+  onRequestSignIn,
   onWatchReel,
   onOpenTransactions,
   onOpenChatThread,
   onOpenCommunityOptIn,
   onUpdateVisitStatus,
 }) => {
-  const [board, setBoard] = useState<'tracker' | 'zestimate' | 'buyer' | 'builder'>('tracker');
+  const [board, setBoard] = useState<'tracker' | 'zestimate' | 'buyer' | 'builder' | 'rewards'>('tracker');
+  const [activeMapVisit, setActiveMapVisit] = useState<{
+    visit: SiteVisitRecord;
+    listing: Listing;
+  } | null>(null);
 
   const totalEscrowVolume = transactions.reduce((sum, t) => sum + t.amount, 0);
   const signedDocsCount = legalDocuments.filter(
@@ -111,9 +157,10 @@ export const ZillowDashboardsView: React.FC<ZillowDashboardsViewProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-stone-100 rounded-xl border border-stone-200">
             {[
               { id: 'tracker', label: 'Transactions & Docs' },
+              { id: 'rewards', label: `Membership & Loyalty (${loyalty.pointsBalance.toLocaleString()} pts)` },
               { id: 'zestimate', label: 'Zestimate & Market' },
               { id: 'buyer', label: 'Buyer & Tours' },
               { id: 'builder', label: 'Builder Analytics' },
@@ -122,8 +169,8 @@ export const ZillowDashboardsView: React.FC<ZillowDashboardsViewProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setBoard(tab.id as typeof board)}
-                className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                  board === tab.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                  board === tab.id ? 'bg-white text-stone-950 shadow-xs' : 'text-stone-600 hover:text-stone-950'
                 }`}
               >
                 {tab.label}
@@ -460,46 +507,61 @@ export const ZillowDashboardsView: React.FC<ZillowDashboardsViewProps> = ({
               </div>
             ) : (
               <div className="divide-y divide-slate-200">
-                {siteVisits.map((v) => (
-                  <div key={v.id} className="p-4 space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-semibold text-slate-900">{v.listingTitle}</span>
-                      <span className="text-xs font-semibold text-teal-700">{v.status}</span>
-                    </div>
-                    <div className="text-xs text-slate-600">
-                      {v.visitMode} · {v.scheduledDate} at {v.scheduledTime}
-                    </div>
-                    <div className="text-xs text-slate-500">
-                      Assigned: {v.representativeType} ({v.representativeName})
-                    </div>
-                    {v.handedOverFromBroker && (
-                      <div className="text-[11px] font-medium text-emerald-700 flex items-center gap-1">
-                        <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                        <span>
-                          Handed over from AI Robot Broker · Cert {v.govCertificateId || v.eligibilityCheckId}
-                        </span>
+                {siteVisits.map((v) => {
+                  const visitListing = listings.find((l) => l.id === v.listingId) || listings[0];
+                  return (
+                    <div key={v.id} className="p-4 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-semibold text-slate-900">{v.listingTitle}</span>
+                        <span className="text-xs font-semibold text-teal-700">{v.status}</span>
                       </div>
-                    )}
-                    {v.status === 'Confirmed' && (
-                      <div className="pt-1 flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onUpdateVisitStatus(v.id, 'Completed')}
-                          className="text-xs font-medium text-emerald-700 hover:underline"
-                        >
-                          Mark Completed
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onUpdateVisitStatus(v.id, 'Cancelled')}
-                          className="text-xs font-medium text-slate-500 hover:underline"
-                        >
-                          Cancel
-                        </button>
+                      <div className="text-xs text-slate-600">
+                        {v.visitMode} · {v.scheduledDate} at {v.scheduledTime}
                       </div>
-                    )}
-                  </div>
-                ))}
+                      <div className="text-xs text-slate-500">
+                        Assigned: {v.representativeType} ({v.representativeName})
+                      </div>
+                      {v.handedOverFromBroker && (
+                        <div className="text-[11px] font-medium text-emerald-700 flex items-center gap-1">
+                          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            Handed over from AI Robot Broker · Cert {v.govCertificateId || v.eligibilityCheckId}
+                          </span>
+                        </div>
+                      )}
+                      <div className="pt-1 flex flex-wrap items-center gap-2">
+                        {visitListing && v.status !== 'Cancelled' && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveMapVisit({ visit: v, listing: visitListing })}
+                            className="px-2.5 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-md inline-flex items-center gap-1.5"
+                          >
+                            <Navigation className="w-3.5 h-3.5" />
+                            <span>Live Google Map Route</span>
+                          </button>
+                        )}
+                        {v.status === 'Confirmed' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onUpdateVisitStatus(v.id, 'Completed')}
+                              className="text-xs font-medium text-emerald-700 hover:underline px-1.5"
+                            >
+                              Mark Completed
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onUpdateVisitStatus(v.id, 'Cancelled')}
+                              className="text-xs font-medium text-slate-500 hover:underline px-1.5"
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
             {eligibilityChecks.length > 0 && (
@@ -676,6 +738,63 @@ export const ZillowDashboardsView: React.FC<ZillowDashboardsViewProps> = ({
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* BOARD 5: Membership Push, Loyalty Points & Backend Position Manager */}
+      {board === 'rewards' && (
+        <MembershipAndLoyaltyHub
+          mode="embedded"
+          initialTab="membership"
+          userName={userName}
+          userEmail={userEmail}
+          isAuthenticated={isAuthenticated}
+          positions={positions}
+          selectedPosition={selectedPosition}
+          membership={membership}
+          loyalty={loyalty}
+          onSelectPosition={onSelectPosition}
+          onAddBackendPosition={onAddBackendPosition}
+          onDeleteBackendPosition={onDeleteBackendPosition}
+          onActivateMembership={onActivateMembership}
+          onRedeemReward={onRedeemReward}
+          onRequestSignIn={onRequestSignIn}
+        />
+      )}
+
+      {/* Live Google Map Activation Modal for Scheduled Site Visit */}
+      {activeMapVisit && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full overflow-hidden shadow-2xl my-6">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-slate-900 truncate">
+                  Scheduled Site Visit — Live Google Map Navigation
+                </h3>
+                <p className="text-xs text-slate-500 truncate">
+                  {activeMapVisit.visit.listingTitle} · {activeMapVisit.visit.scheduledDate} at{' '}
+                  {activeMapVisit.visit.scheduledTime}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveMapVisit(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
+                aria-label="Close live site visit map"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-4">
+              <SiteVisitLiveMapPanel
+                listing={activeMapVisit.listing}
+                scheduledDate={activeMapVisit.visit.scheduledDate}
+                scheduledTime={activeMapVisit.visit.scheduledTime}
+                visitMode={activeMapVisit.visit.visitMode}
+                agentName={activeMapVisit.visit.representativeName}
+              />
+            </div>
           </div>
         </div>
       )}

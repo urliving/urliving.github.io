@@ -10,11 +10,27 @@ import {
   Loader2,
   Lock,
   MessageSquare,
+  Mic,
   Send,
+  Square,
+  Volume2,
   X,
 } from 'lucide-react';
 import { NegotiationMessage, NegotiationThread } from '../types/marketplace';
 import { formatCurrency } from '../services/currencyStore';
+import { useLocale } from '../contexts/LocaleContext';
+import {
+  PlaybackStatus,
+  playAiVoiceMessage,
+  stopAiVoicePlayback,
+  subscribeVoicePlayback,
+} from '../services/voicePlayback';
+import {
+  ChatInputMode,
+  ChatModeAndLoudspeakerBar,
+  VoiceRecorderComposer,
+  VoiceRecordingSubmission,
+} from './VoiceChatControls';
 
 interface NegotiationChatDrawerProps {
   isOpen: boolean;
@@ -54,16 +70,71 @@ export const NegotiationChatDrawer: React.FC<NegotiationChatDrawerProps> = ({
   isAuthenticated,
   onRequestSignIn,
 }) => {
+  const { language, languageInfo } = useLocale();
   const [text, setText] = useState('');
+  const [inputMode, setInputMode] = useState<ChatInputMode>('text');
+  const [loudspeakerMode, setLoudspeakerMode] = useState(true);
   const [offerMode, setOfferMode] = useState(false);
   const [offerAmount, setOfferAmount] = useState('');
   const [sending, setSending] = useState(false);
+  const [voiceClipsByText, setVoiceClipsByText] = useState<Record<string, string>>({});
+  const [playingId, setPlayingId] = useState<string | null>(null);
+  const [playbackStatus, setPlaybackStatus] = useState<PlaybackStatus>('idle');
+
   const endRef = useRef<HTMLDivElement | null>(null);
+  const spokenIdsRef = useRef<Set<string>>(new Set());
+  const initializedThreadRef = useRef<string | null>(null);
 
   const activeThread = threads.find((t) => t.id === activeThreadId) || threads[0] || null;
   const isAiRobotBrokerActive =
     activeThread?.handoverStatus === 'ai_robot_broker' ||
     (!activeThread?.handoverStatus && activeThread?.representativeType === 'Freelance Broker');
+
+  useEffect(() => {
+    return subscribeVoicePlayback((activeId, status) => {
+      setPlayingId(activeId);
+      setPlaybackStatus(status);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) {
+      stopAiVoicePlayback();
+    }
+  }, [isOpen]);
+
+  // Seed existing messages on thread open/switch so historical messages don't auto-play unprompted
+  useEffect(() => {
+    if (!isOpen || !activeThread) {
+      initializedThreadRef.current = null;
+      return;
+    }
+    if (initializedThreadRef.current !== activeThread.id) {
+      spokenIdsRef.current = new Set(messages.map((m) => m.id));
+      initializedThreadRef.current = activeThread.id;
+      return;
+    }
+
+    // Auto-speak newly arriving AI Robot Agent / Builder Agent messages when Loudspeaker Mode is ON
+    const newest = messages[messages.length - 1];
+    if (
+      newest &&
+      !spokenIdsRef.current.has(newest.id) &&
+      (newest.senderRole === 'broker' || newest.senderRole === 'agent')
+    ) {
+      spokenIdsRef.current.add(newest.id);
+      if (loudspeakerMode) {
+        void playAiVoiceMessage({
+          messageId: newest.id,
+          text: newest.text,
+          voice: newest.senderRole === 'broker' ? 'Puck' : 'Charon',
+          style: 'Clear, professional real-estate deal agent speaking warmly',
+          languageCode: language,
+          loudspeakerMode: true,
+        });
+      }
+    }
+  }, [isOpen, activeThread?.id, messages, loudspeakerMode, language]);
 
   useEffect(() => {
     if (isOpen) {
@@ -117,6 +188,40 @@ export const NegotiationChatDrawer: React.FC<NegotiationChatDrawerProps> = ({
     }
   };
 
+  const handleSendVoice = async (payload: VoiceRecordingSubmission) => {
+    if (!isAuthenticated) {
+      onRequestSignIn();
+      return;
+    }
+    if (!activeThread) return;
+
+    const formatted = `🎤 [Voice ${payload.durationLabel}] ${payload.transcriptText}`.slice(0, 1180);
+    setVoiceClipsByText((prev) => ({ ...prev, [formatted]: payload.audioUrl }));
+
+    setSending(true);
+    try {
+      const numericOffer = offerMode ? Number(offerAmount) : 0;
+      if (offerMode && numericOffer > 0) {
+        await onSendMessage({
+          threadId: activeThread.id,
+          text: formatted,
+          messageType: 'offer',
+          offerAmount: numericOffer,
+        });
+        setOfferAmount('');
+        setOfferMode(false);
+      } else {
+        await onSendMessage({
+          threadId: activeThread.id,
+          text: formatted,
+          messageType: 'text',
+        });
+      }
+    } finally {
+      setSending(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-sm flex justify-end">
       <div className="bg-white w-full max-w-2xl h-full flex flex-col border-l border-slate-200 shadow-2xl">
@@ -129,19 +234,34 @@ export const NegotiationChatDrawer: React.FC<NegotiationChatDrawerProps> = ({
                 Direct Deal Negotiation Room
               </h2>
               <p className="text-xs text-slate-500">
-                AI Robot Freelance Broker pre-visit desk · Hands over to Company Agent on site visit
+                AI Robot &amp; Builder Agent · Text Mode, Voice Recording &amp; Loudspeaker
               </p>
             </div>
           </div>
           <button
             type="button"
-            onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
+            onClick={() => {
+              stopAiVoicePlayback();
+              onClose();
+            }}
+            className="p-2 text-slate-400 hover:text-slate-700 rounded-lg"
             aria-label="Close negotiation chat"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {/* Text / Voice Mode Switcher & Loudspeaker Control */}
+        <ChatModeAndLoudspeakerBar
+          inputMode={inputMode}
+          onChangeMode={setInputMode}
+          loudspeakerMode={loudspeakerMode}
+          onToggleLoudspeaker={() => {
+            const next = !loudspeakerMode;
+            setLoudspeakerMode(next);
+            if (!next) stopAiVoicePlayback();
+          }}
+        />
 
         {!isAuthenticated ? (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-4">
@@ -150,7 +270,7 @@ export const NegotiationChatDrawer: React.FC<NegotiationChatDrawerProps> = ({
               Sign in for Real-Time Deal Negotiations
             </h3>
             <p className="text-sm text-slate-600 max-w-sm">
-              Authenticate with Google to negotiate with our AI Robot Freelance Brokers, submit formal offers, complete verification, and hand over to the Construction Company Agent on site visit booking.
+              Authenticate with Google to negotiate by text or voice with our AI Robot Agent, submit offers, verify documents, and escalate to the Building Builder Agent.
             </p>
             <button
               type="button"
@@ -165,7 +285,7 @@ export const NegotiationChatDrawer: React.FC<NegotiationChatDrawerProps> = ({
             <MessageSquare className="w-10 h-10 text-slate-400" />
             <h3 className="text-base font-semibold text-slate-900">No Active Negotiations</h3>
             <p className="text-sm text-slate-600 max-w-sm">
-              Click "Negotiate Chat" on any Residential or Business 360° property reel to connect with the AI Robot Freelance Broker.
+              Click "Negotiate Chat" on any Residential or Business 360° property reel to connect with the AI Robot Agent by text or voice.
             </p>
           </div>
         ) : (
@@ -281,6 +401,11 @@ export const NegotiationChatDrawer: React.FC<NegotiationChatDrawerProps> = ({
                   {messages.map((m) => {
                     const isMine = m.senderRole === 'buyer';
                     const isBroker = m.senderRole === 'broker';
+                    const isAgentOrAi = m.senderRole === 'broker' || m.senderRole === 'agent';
+                    const recordedClip = voiceClipsByText[m.text];
+                    const isActiveAudio = playingId === m.id && playbackStatus !== 'idle';
+                    const isLoadingAudio = playingId === m.id && playbackStatus === 'loading';
+
                     return (
                       <div
                         key={m.id}
@@ -289,6 +414,7 @@ export const NegotiationChatDrawer: React.FC<NegotiationChatDrawerProps> = ({
                         <div className="text-[11px] text-slate-500 mb-1 flex items-center gap-1">
                           {isBroker && <Bot className="w-3 h-3 text-teal-700" />}
                           {m.senderRole === 'agent' && <Building2 className="w-3 h-3 text-emerald-700" />}
+                          {isMine && recordedClip && <Mic className="w-3 h-3 text-teal-700" />}
                           <span>{m.senderName}</span>
                           <span>·</span>
                           <span className="font-mono tabular-nums">
@@ -299,7 +425,7 @@ export const NegotiationChatDrawer: React.FC<NegotiationChatDrawerProps> = ({
                           </span>
                         </div>
                         <div
-                          className={`max-w-[85%] rounded-xl px-3.5 py-2.5 text-sm ${
+                          className={`max-w-[85%] rounded-xl px-3.5 py-2.5 text-sm space-y-2 ${
                             m.messageType === 'offer'
                               ? 'bg-emerald-50 border border-emerald-200 text-emerald-950'
                               : m.messageType === 'visit_ref'
@@ -315,6 +441,52 @@ export const NegotiationChatDrawer: React.FC<NegotiationChatDrawerProps> = ({
                             </div>
                           )}
                           <p className="leading-relaxed">{m.text}</p>
+
+                          {recordedClip && (
+                            <audio controls src={recordedClip} className="w-full h-8 rounded" />
+                          )}
+
+                          {isAgentOrAi && (
+                            <div className="pt-1.5 border-t border-slate-200/80 flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void playAiVoiceMessage({
+                                    messageId: m.id,
+                                    text: m.text,
+                                    voice: m.senderRole === 'broker' ? 'Puck' : 'Charon',
+                                    style: 'Clear, helpful real-estate deal agent speaking warmly',
+                                    languageCode: language,
+                                    loudspeakerMode,
+                                  })
+                                }
+                                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                                  isActiveAudio
+                                    ? 'bg-slate-900 text-white'
+                                    : 'bg-white border border-slate-200 text-slate-700 hover:border-teal-700 hover:text-teal-800'
+                                }`}
+                              >
+                                {isLoadingAudio ? (
+                                  <>
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                    <span>Preparing Voice...</span>
+                                  </>
+                                ) : isActiveAudio ? (
+                                  <>
+                                    <Square className="w-3 h-3 fill-current" />
+                                    <span>Stop Voice</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Volume2 className="w-3.5 h-3.5 text-teal-700" />
+                                    <span>
+                                      {loudspeakerMode ? 'Play (Loudspeaker)' : 'Play Voice'}
+                                    </span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </div>
                     );
@@ -337,59 +509,100 @@ export const NegotiationChatDrawer: React.FC<NegotiationChatDrawerProps> = ({
                 </div>
 
                 {/* Composer */}
-                <form onSubmit={handleSend} className="p-4 border-t border-slate-200 space-y-2.5 bg-white">
-                  {offerMode && (
-                    <div className="flex items-center gap-2 p-2.5 rounded-lg bg-emerald-50 border border-emerald-200">
-                      <DollarSign className="w-4 h-4 text-emerald-700 shrink-0" />
-                      <input
-                        type="number"
-                        min={500}
-                        required
-                        value={offerAmount}
-                        onChange={(e) => setOfferAmount(e.target.value)}
-                        placeholder="Enter offer amount (USD)"
-                        className="flex-1 bg-white px-2.5 py-1.5 text-xs font-mono border border-emerald-200 rounded"
-                      />
+                {inputMode === 'voice' ? (
+                  <div className="bg-white">
+                    {offerMode && (
+                      <div className="mx-3.5 mt-3 flex items-center gap-2 p-2.5 rounded-lg bg-emerald-50 border border-emerald-200">
+                        <DollarSign className="w-4 h-4 text-emerald-700 shrink-0" />
+                        <input
+                          type="number"
+                          min={500}
+                          value={offerAmount}
+                          onChange={(e) => setOfferAmount(e.target.value)}
+                          placeholder="Optional offer amount (USD)"
+                          className="flex-1 bg-white px-2.5 py-1.5 text-xs font-mono border border-emerald-200 rounded"
+                        />
+                      </div>
+                    )}
+                    <div className="px-3.5 pt-2.5 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setOfferMode((v) => !v)}
+                        className={`px-3 py-1.5 text-xs font-medium rounded-lg border whitespace-nowrap ${
+                          offerMode
+                            ? 'bg-emerald-700 text-white border-emerald-700'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {offerMode ? 'Formal Offer Attached' : '+ Attach Formal Offer Amount'}
+                      </button>
+                      <span className="text-[11px] text-slate-500">
+                        Check playback before sending
+                      </span>
                     </div>
-                  )}
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setOfferMode((v) => !v)}
-                      className={`px-3 py-2 text-xs font-medium rounded-lg border whitespace-nowrap ${
-                        offerMode
-                          ? 'bg-emerald-700 text-white border-emerald-700'
-                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      {offerMode ? 'Offer Mode On' : '+ Formal Offer'}
-                    </button>
-
-                    <input
-                      type="text"
-                      value={text}
-                      onChange={(e) => setText(e.target.value)}
-                      placeholder={
-                        offerMode
-                          ? 'Optional terms or closing date note...'
-                          : isAiRobotBrokerActive
-                          ? 'Ask the AI Robot Broker about terms, pricing, or eligibility...'
-                          : 'Message your Construction Company Agent...'
-                      }
-                      className="flex-1 px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700"
-                    />
-
-                    <button
-                      type="submit"
+                    <VoiceRecorderComposer
+                      languageCode={language}
+                      languageName={languageInfo.name}
                       disabled={sending || brokerReplying}
-                      className="px-4 py-2 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
-                    >
-                      <Send className="w-4 h-4" />
-                      <span>Send</span>
-                    </button>
+                      promptHint="Speak your question or deal terms — you can listen back and re-record if needed."
+                      onSendVoiceMessage={handleSendVoice}
+                    />
                   </div>
-                </form>
+                ) : (
+                  <form onSubmit={handleSend} className="p-4 border-t border-slate-200 space-y-2.5 bg-white">
+                    {offerMode && (
+                      <div className="flex items-center gap-2 p-2.5 rounded-lg bg-emerald-50 border border-emerald-200">
+                        <DollarSign className="w-4 h-4 text-emerald-700 shrink-0" />
+                        <input
+                          type="number"
+                          min={500}
+                          required
+                          value={offerAmount}
+                          onChange={(e) => setOfferAmount(e.target.value)}
+                          placeholder="Enter offer amount (USD)"
+                          className="flex-1 bg-white px-2.5 py-1.5 text-xs font-mono border border-emerald-200 rounded"
+                        />
+                      </div>
+                    )}
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setOfferMode((v) => !v)}
+                        className={`px-3 py-2 min-h-[42px] text-xs font-medium rounded-lg border whitespace-nowrap ${
+                          offerMode
+                            ? 'bg-emerald-700 text-white border-emerald-700'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {offerMode ? 'Offer Mode On' : '+ Formal Offer'}
+                      </button>
+
+                      <input
+                        type="text"
+                        value={text}
+                        onChange={(e) => setText(e.target.value)}
+                        placeholder={
+                          offerMode
+                            ? 'Optional terms or closing date note...'
+                            : isAiRobotBrokerActive
+                            ? 'Type to AI Robot Agent (or switch to Voice Message)...'
+                            : 'Message your Construction Company Agent...'
+                        }
+                        className="flex-1 min-h-[42px] px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700"
+                      />
+
+                      <button
+                        type="submit"
+                        disabled={sending || brokerReplying}
+                        className="min-h-[42px] px-4 py-2 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        <Send className="w-4 h-4" />
+                        <span>Send</span>
+                      </button>
+                    </div>
+                  </form>
+                )}
               </div>
             )}
           </div>

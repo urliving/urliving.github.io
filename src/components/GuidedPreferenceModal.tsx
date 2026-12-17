@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -57,6 +57,18 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
   const [minSpaces, setMinSpaces] = useState<Partial<Record<SpaceSpecKey, number>>>(
     currentFilters.minSpaces
   );
+
+  useEffect(() => {
+    if (isOpen) {
+      setStep(1);
+      setSearchQuery(currentFilters.searchQuery || '');
+      setOnlyDiscounts(Boolean(currentFilters.onlyDiscounts));
+      setCategory(currentFilters.category);
+      setDealType(currentFilters.dealType);
+      setSubtype(currentFilters.subtype);
+      setMinSpaces(currentFilters.minSpaces || {});
+    }
+  }, [isOpen, currentFilters]);
 
   const draftFilters: MarketplaceFilterState = useMemo(
     () => ({ category, dealType, subtype, minSpaces, searchQuery, onlyDiscounts }),
@@ -125,28 +137,29 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
     >
       <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-3xl max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden">
         {/* Top Modal Header */}
-        <div className="px-4 sm:px-6 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 bg-white shrink-0">
+        <div className="px-4 sm:px-6 py-3.5 border-b border-stone-200 flex items-center justify-between gap-3 bg-white shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <LivingLogo size="sm" />
-            <span className="text-slate-300" aria-hidden="true">
+            <span className="text-stone-300" aria-hidden="true">
               |
             </span>
-            <div className="text-xs font-semibold text-slate-700 truncate">
-              Guided Property Search · Step {step} of 3
+            <div className="text-xs font-semibold text-stone-700 truncate">
+              Easy Finder · Step {step} of 3
             </div>
           </div>
           <button
             type="button"
-            onClick={onClose}
-            className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 min-h-[40px] min-w-[40px] flex items-center justify-center"
-            aria-label="Close property search modal"
+            onClick={handleFinish}
+            className="px-3 py-2 rounded-lg text-xs font-semibold text-stone-700 border border-stone-200 bg-[#FAF8F5] hover:bg-stone-100 hover:text-stone-950 min-h-[40px] flex items-center gap-1.5"
+            aria-label="Close popup and dock filters into Easy Finder side tab"
           >
-            <X className="w-5 h-5" />
+            <span>Dock to Easy Finder</span>
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Step Indicator Rail (Large readable labels for every age) */}
-        <div className="px-4 sm:px-6 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 text-xs overflow-x-auto shrink-0">
+        <div className="px-4 sm:px-6 py-2.5 bg-[#FAF8F5] border-b border-stone-200 flex items-center justify-between gap-2 text-xs overflow-x-auto shrink-0">
           {[
             { num: 1, title: '1. Search Location & Purpose' },
             { num: 2, title: '2. Buy, Rent & Offers' },
@@ -156,12 +169,12 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
               key={s.num}
               type="button"
               onClick={() => setStep(s.num as 1 | 2 | 3)}
-              className={`flex items-center gap-1.5 font-medium transition-colors whitespace-nowrap shrink-0 py-1 px-2 rounded-md ${
+              className={`flex items-center gap-1.5 font-medium transition-colors whitespace-nowrap shrink-0 py-1 px-2.5 rounded-md ${
                 step === s.num
-                  ? 'bg-white text-teal-800 font-semibold shadow-xs border border-slate-200'
+                  ? 'bg-white text-emerald-800 font-semibold shadow-xs border border-stone-200'
                   : step > s.num
                   ? 'text-emerald-700 font-medium'
-                  : 'text-slate-500 hover:text-slate-800'
+                  : 'text-stone-500 hover:text-stone-800'
               }`}
             >
               {step > s.num && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
@@ -188,13 +201,13 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
 
                 <div className="relative flex flex-col sm:flex-row gap-2">
                   <div className="relative flex-1">
-                    <Search className="w-5 h-5 text-teal-700 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Search className="w-5 h-5 text-emerald-700 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder="Enter an address, neighborhood, city, or construction brand..."
-                      className="w-full pl-11 pr-9 py-3.5 text-sm sm:text-base bg-white border-2 border-slate-300 focus:border-teal-700 rounded-xl focus:outline-none text-slate-900"
+                      className="w-full pl-11 pr-9 py-3.5 text-sm sm:text-base bg-white border-2 border-slate-300 focus:border-emerald-700 rounded-xl focus:outline-none text-slate-900"
                     />
                     {searchQuery && (
                       <button
@@ -210,7 +223,7 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                   <button
                     type="button"
                     onClick={handleFinish}
-                    className="px-5 py-3.5 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-xl flex items-center justify-center gap-2 shrink-0 whitespace-nowrap min-h-[48px]"
+                    className="px-5 py-3.5 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl flex items-center justify-center gap-2 shrink-0 whitespace-nowrap min-h-[48px]"
                   >
                     <Search className="w-4 h-4" />
                     <span>Search ({matchedListings.length})</span>
@@ -227,10 +240,10 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                         onClick={() => {
                           setSearchQuery(item.city);
                         }}
-                        className="w-full px-3.5 py-2.5 text-left hover:bg-teal-50/50 flex items-center justify-between gap-2 text-xs"
+                        className="w-full px-3.5 py-2.5 text-left hover:bg-emerald-50/50 flex items-center justify-between gap-2 text-xs"
                       >
                         <div className="flex items-center gap-2 min-w-0">
-                          <MapPin className="w-4 h-4 text-teal-700 shrink-0" />
+                          <MapPin className="w-4 h-4 text-emerald-700 shrink-0" />
                           <div className="min-w-0">
                             <div className="font-semibold text-slate-900 truncate">
                               {item.buildingName} · {item.city}
@@ -281,12 +294,12 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                     onClick={() => handleSelectCategory('Residential')}
                     className={`text-left p-4 rounded-xl border-2 transition-all ${
                       category === 'Residential'
-                        ? 'border-teal-700 bg-teal-50/40'
+                        ? 'border-emerald-700 bg-emerald-50/40'
                         : 'border-slate-200 bg-white hover:border-slate-300'
                     }`}
                   >
                     <div className="flex items-center gap-3 mb-2">
-                      <div className="w-10 h-10 rounded-lg bg-teal-700 text-white flex items-center justify-center shrink-0">
+                      <div className="w-10 h-10 rounded-lg bg-emerald-700 text-white flex items-center justify-center shrink-0">
                         <Home className="w-5 h-5" />
                       </div>
                       <div>
@@ -294,7 +307,7 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                         <div className="text-xs text-slate-500">Apartments, Flats &amp; Houses</div>
                       </div>
                     </div>
-                    <div className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700">
+                    <div className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
                       <span>Continue with Residential</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </div>
@@ -305,7 +318,7 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                     onClick={() => handleSelectCategory('Business')}
                     className={`text-left p-4 rounded-xl border-2 transition-all ${
                       category === 'Business'
-                        ? 'border-teal-700 bg-teal-50/40'
+                        ? 'border-emerald-700 bg-emerald-50/40'
                         : 'border-slate-200 bg-white hover:border-slate-300'
                     }`}
                   >
@@ -328,7 +341,7 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                 <button
                   type="button"
                   onClick={() => handleSelectCategory('All')}
-                  className="text-xs font-medium text-teal-700 hover:underline pt-1"
+                  className="text-xs font-medium text-emerald-700 hover:underline pt-1"
                 >
                   Show both Residential &amp; Commercial together
                 </button>
@@ -345,7 +358,7 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                 </h2>
                 <p className="text-sm text-slate-600">
                   Selected:{' '}
-                  <span className="font-semibold text-teal-700">
+                  <span className="font-semibold text-emerald-700">
                     {category === 'Business'
                       ? 'Commercial / Business'
                       : category === 'Residential'
@@ -362,11 +375,11 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                   onClick={() => handleSelectDeal('buy')}
                   className={`text-left p-4 rounded-xl border-2 transition-all min-h-[112px] ${
                     dealType === 'buy'
-                      ? 'border-teal-700 bg-teal-50/40'
+                      ? 'border-emerald-700 bg-emerald-50/40'
                       : 'border-slate-200 hover:border-slate-300'
                   }`}
                 >
-                  <ShoppingBag className="w-6 h-6 text-teal-700 mb-2.5" />
+                  <ShoppingBag className="w-6 h-6 text-emerald-700 mb-2.5" />
                   <div className="text-base font-bold text-slate-900">Buy Property</div>
                   <p className="text-xs text-slate-600 mt-1">
                     Full Payment, Installments, or Country Bank Loan plans.
@@ -378,7 +391,7 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                   onClick={() => handleSelectDeal('rent')}
                   className={`text-left p-4 rounded-xl border-2 transition-all min-h-[112px] ${
                     dealType === 'rent'
-                      ? 'border-teal-700 bg-teal-50/40'
+                      ? 'border-emerald-700 bg-emerald-50/40'
                       : 'border-slate-200 hover:border-slate-300'
                   }`}
                 >
@@ -394,11 +407,11 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                   onClick={() => handleSelectDeal('all')}
                   className={`text-left p-4 rounded-xl border-2 transition-all min-h-[112px] ${
                     dealType === 'all'
-                      ? 'border-teal-700 bg-teal-50/40'
+                      ? 'border-emerald-700 bg-emerald-50/40'
                       : 'border-slate-200 hover:border-slate-300'
                   }`}
                 >
-                  <Layers className="w-6 h-6 text-teal-700 mb-2.5" />
+                  <Layers className="w-6 h-6 text-emerald-700 mb-2.5" />
                   <div className="text-base font-bold text-slate-900">Show Both</div>
                   <p className="text-xs text-slate-600 mt-1">
                     Compare purchase &amp; rental pricing side-by-side.
@@ -411,10 +424,10 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                   type="checkbox"
                   checked={onlyDiscounts}
                   onChange={(e) => setOnlyDiscounts(e.target.checked)}
-                  className="w-4 h-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                  className="w-4 h-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
                 />
                 <div className="flex items-center gap-2 text-sm font-medium text-slate-900">
-                  <Tag className="w-4 h-4 text-teal-700" />
+                  <Tag className="w-4 h-4 text-emerald-700" />
                   <span>Only show properties with active Builder Discounts &amp; Offers</span>
                 </div>
               </label>
@@ -457,7 +470,7 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                       onClick={() => setSubtype(st)}
                       className={`px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors min-h-[40px] ${
                         subtype === st
-                          ? 'bg-teal-700 text-white border-teal-700'
+                          ? 'bg-emerald-700 text-white border-emerald-700'
                           : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
                       }`}
                     >
@@ -479,7 +492,7 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setMinSpaces({})}
-                      className="text-xs font-medium text-teal-700 hover:underline"
+                      className="text-xs font-medium text-emerald-700 hover:underline"
                     >
                       Reset room counts
                     </button>
@@ -495,7 +508,7 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                         key={field.key}
                         className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 ${
                           count > 0
-                            ? 'bg-teal-50/60 border-teal-700'
+                            ? 'bg-emerald-50/60 border-emerald-700'
                             : 'bg-white border-slate-200'
                         }`}
                       >
@@ -555,7 +568,7 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                 onClose();
                 onOpenCommunityOptIn();
               }}
-              className="px-3 py-2 text-xs font-semibold text-teal-800 bg-white border border-teal-300 hover:bg-teal-50 rounded-lg flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+              className="px-3 py-2 text-xs font-semibold text-emerald-800 bg-white border border-emerald-300 hover:bg-emerald-50 rounded-lg flex items-center gap-1.5 shrink-0 whitespace-nowrap"
             >
               <Mail className="w-3.5 h-3.5" />
               <span>Join WhatsApp &amp; Email</span>
@@ -594,7 +607,7 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setStep((s) => (s === 1 ? 2 : 3))}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg flex items-center gap-1.5 min-h-[40px]"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg flex items-center gap-1.5 min-h-[40px]"
                 >
                   <span>Next Step</span>
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -604,7 +617,7 @@ export const GuidedPreferenceModal: React.FC<GuidedPreferenceModalProps> = ({
               <button
                 type="button"
                 onClick={handleFinish}
-                className="px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg flex items-center gap-1.5 min-h-[40px]"
+                className="px-5 py-2.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg flex items-center gap-1.5 min-h-[40px]"
               >
                 <Sparkles className="w-4 h-4" />
                 <span>View {matchedListings.length} Matching Properties</span>

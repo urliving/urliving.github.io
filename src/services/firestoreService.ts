@@ -34,6 +34,7 @@ import {
   ListingSpaceSpecs,
   ManagementTicket,
   MarketingSubscriptionRecord,
+  MembershipTierId,
   NegotiationMessage,
   NegotiationThread,
   PaidReelAdRecord,
@@ -76,6 +77,11 @@ export async function syncUserProfile(uid: string, displayName: string, email?: 
         displayName: data.displayName,
         email: data.email,
         role: data.role as UserRole,
+        memberPosition: data.memberPosition,
+        membershipTier: (data.membershipTier as MembershipTierId) || 'none',
+        membershipStatus: data.membershipStatus || 'Free Member',
+        loyaltyPoints: typeof data.loyaltyPoints === 'number' ? data.loyaltyPoints : undefined,
+        lifetimePointsEarned: typeof data.lifetimePointsEarned === 'number' ? data.lifetimePointsEarned : undefined,
         savedListingIds: Array.isArray(data.savedListingIds) ? data.savedListingIds : [],
         createdAt: toIso(data.createdAt),
         updatedAt: toIso(data.updatedAt),
@@ -86,6 +92,11 @@ export async function syncUserProfile(uid: string, displayName: string, email?: 
       displayName: clampText(displayName || 'Marketplace Member', 100),
       ...(email ? { email: clampText(email, 200) } : {}),
       role: 'buyer' as UserRole,
+      memberPosition: 'Buyer',
+      membershipTier: 'none' as MembershipTierId,
+      membershipStatus: 'Free Member' as const,
+      loyaltyPoints: 250,
+      lifetimePointsEarned: 250,
       savedListingIds: [] as string[],
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -96,6 +107,11 @@ export async function syncUserProfile(uid: string, displayName: string, email?: 
       displayName: payload.displayName,
       email: email || undefined,
       role: 'buyer',
+      memberPosition: 'Buyer',
+      membershipTier: 'none',
+      membershipStatus: 'Free Member',
+      loyaltyPoints: 250,
+      lifetimePointsEarned: 250,
       savedListingIds: [],
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -112,6 +128,40 @@ export async function updateUserRole(uid: string, role: UserRole) {
       role,
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateUserMemberAccount(
+  uid: string,
+  updates: {
+    memberPosition?: string;
+    membershipTier?: MembershipTierId;
+    membershipStatus?: 'Free Member' | 'Active Paid Member';
+    loyaltyPoints?: number;
+    lifetimePointsEarned?: number;
+  }
+) {
+  const path = `users/${uid}`;
+  const cleanUpdates: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (updates.memberPosition) {
+    cleanUpdates.memberPosition = clampText(updates.memberPosition, 80);
+  }
+  if (updates.membershipTier) {
+    cleanUpdates.membershipTier = updates.membershipTier;
+  }
+  if (updates.membershipStatus) {
+    cleanUpdates.membershipStatus = updates.membershipStatus;
+  }
+  if (typeof updates.loyaltyPoints === 'number') {
+    cleanUpdates.loyaltyPoints = Math.max(0, Math.round(updates.loyaltyPoints));
+  }
+  if (typeof updates.lifetimePointsEarned === 'number') {
+    cleanUpdates.lifetimePointsEarned = Math.max(0, Math.round(updates.lifetimePointsEarned));
+  }
+  try {
+    await updateDoc(doc(db, 'users', uid), cleanUpdates);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1444,10 +1494,12 @@ export function subscribeMarketingSubscription(
         fullName: data.fullName,
         email: data.email,
         whatsappNumber: data.whatsappNumber,
+        memberPosition: data.memberPosition || 'Buyer',
         preferredCategory: data.preferredCategory,
         whatsappGroupOptIn: Boolean(data.whatsappGroupOptIn),
         newsletterOptIn: Boolean(data.newsletterOptIn),
         adsOptIn: Boolean(data.adsOptIn),
+        referredToMembership: Boolean(data.referredToMembership),
         createdAt: toIso(data.createdAt),
         updatedAt: toIso(data.updatedAt),
       });
@@ -1460,10 +1512,12 @@ export async function saveMarketingSubscription(params: {
   fullName: string;
   email: string;
   whatsappNumber: string;
+  memberPosition?: string;
   preferredCategory: 'Residential' | 'Business' | 'Both';
   whatsappGroupOptIn: boolean;
   newsletterOptIn: boolean;
   adsOptIn: boolean;
+  referredToMembership?: boolean;
 }): Promise<MarketingSubscriptionRecord> {
   const user = auth.currentUser;
   if (!user) throw new Error('Sign in required');
@@ -1476,10 +1530,12 @@ export async function saveMarketingSubscription(params: {
     fullName: clampText(params.fullName || user.displayName || 'Member', 100),
     email: clampText(params.email, 200),
     whatsappNumber: clampText(params.whatsappNumber, 40),
+    memberPosition: clampText(params.memberPosition || 'Buyer', 80),
     preferredCategory: params.preferredCategory,
     whatsappGroupOptIn: Boolean(params.whatsappGroupOptIn),
     newsletterOptIn: Boolean(params.newsletterOptIn),
     adsOptIn: Boolean(params.adsOptIn),
+    referredToMembership: Boolean(params.referredToMembership),
   };
 
   try {

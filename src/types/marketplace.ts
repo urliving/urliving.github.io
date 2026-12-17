@@ -391,6 +391,11 @@ export interface UserProfile {
   displayName: string;
   email?: string;
   role: UserRole;
+  memberPosition?: string;
+  membershipTier?: MembershipTierId;
+  membershipStatus?: 'Free Member' | 'Active Paid Member';
+  loyaltyPoints?: number;
+  lifetimePointsEarned?: number;
   savedListingIds: string[];
   createdAt: string;
   updatedAt: string;
@@ -425,10 +430,89 @@ export interface MarketingSubscriptionRecord {
   fullName: string;
   email: string;
   whatsappNumber: string;
+  memberPosition?: string;
   preferredCategory: 'Residential' | 'Business' | 'Both';
   whatsappGroupOptIn: boolean;
   newsletterOptIn: boolean;
   adsOptIn: boolean;
+  referredToMembership?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface MemberPositionOption {
+  id: string;
+  title: string;
+  category: 'Client' | 'Brokerage' | 'Developer & Ops' | 'Custom Backend';
+  isBuiltIn: boolean;
+  addedBy?: string;
+  createdAt?: string;
+}
+
+export type MembershipTierId = 'none' | 'silver' | 'gold' | 'platinum';
+
+export interface MembershipTierDefinition {
+  id: Exclude<MembershipTierId, 'none'>;
+  name: string;
+  monthlyPriceUsd: number;
+  badgeLabel: string;
+  multiplier: number;
+  welcomePoints: number;
+  tagline: string;
+  perks: string[];
+  featured?: boolean;
+}
+
+export interface MembershipState {
+  tierId: MembershipTierId;
+  tierName: string;
+  badgeLabel: string;
+  monthlyPriceUsd: number;
+  activatedAt?: string;
+  renewalDate?: string;
+  paymentPlatform?: PaymentPlatform;
+  referenceCode?: string;
+  memberPosition: string;
+}
+
+export type LoyaltyTierName = 'Bronze' | 'Silver' | 'Gold' | 'Platinum';
+
+export interface LoyaltyPointEvent {
+  id: string;
+  actionType:
+    | 'Property Purchase'
+    | 'Rental Closing'
+    | 'Site Visit Scheduled'
+    | 'Paid 360° Reel Ad'
+    | 'Broker Bargain Hire'
+    | 'Community Registration'
+    | 'Membership Activation'
+    | 'Reward Redemption';
+  description: string;
+  basePoints: number;
+  multiplierApplied: number;
+  pointsDelta: number;
+  createdAt: string;
+}
+
+export interface LoyaltyRewardItem {
+  id: string;
+  title: string;
+  description: string;
+  pointsCost: number;
+  usdValue: number;
+  rewardCategory: 'Closing Rebate' | 'Legal Fee Credit' | '360° Ad Boost' | 'VIP Concierge';
+}
+
+export interface LoyaltyState {
+  pointsBalance: number;
+  lifetimePointsEarned: number;
+  redeemedRewardCodes: Array<{
+    code: string;
+    rewardTitle: string;
+    pointsSpent: number;
+    usdValue: number;
+    redeemedAt: string;
+  }>;
+  history: LoyaltyPointEvent[];
 }
